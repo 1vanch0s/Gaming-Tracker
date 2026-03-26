@@ -22,7 +22,6 @@ class ProfileScreen extends StatelessWidget {
                 ),
               ),
             ),
-            _buildBottomNav(),
           ],
         ),
       ),
@@ -236,35 +235,6 @@ class ProfileScreen extends StatelessWidget {
           CircleAvatar(radius: 5, backgroundColor: dotColor),
           const SizedBox(width: 8),
           Text(text, style: const TextStyle(color: Colors.white70)),
-        ],
-      ),
-    );
-  }
-
-  // ---------------- BOTTOM NAV ----------------
-  Widget _buildBottomNav() {
-    return Container(
-      height: 80,
-      decoration: const BoxDecoration(
-        color: Color(0xFF2A2E4A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          const Icon(Icons.home, color: Colors.white70),
-
-          // центральная кнопка
-          Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.deepPurple,
-            ),
-            child: const Icon(Icons.add, color: Colors.white),
-          ),
-
-          const Icon(Icons.person_outline, color: Colors.white70),
         ],
       ),
     );
