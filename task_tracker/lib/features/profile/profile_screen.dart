@@ -1,5 +1,15 @@
 import 'package:flutter/material.dart';
 
+  // ---------------- МОДЕЛЬ ЗАДАЧИ ----------------
+class Task {
+  String title;
+  String difficulty;
+  Color color;
+  bool isDone;
+
+  Task(this.title, this.difficulty, this.color, this.isDone);
+}
+
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -9,30 +19,52 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen>
     with SingleTickerProviderStateMixin {
+
+
+  // ---------------- СПИСОК ЗАДАЧ ----------------
+  List<Task> tasks = [
+    Task('Завершить проект', 'Средний', Colors.orange, true),
+    Task('Тренировка в зале', 'Средний', Colors.orange, true),
+    Task('Прочитать 20 страниц', 'Легкий', Colors.teal, false),
+    Task('Написать backend', 'Тяжелый', Colors.deepPurple, false),
+  ];
+
+  // ---------------- АНИМАЦИЯ УРОВНЯ ----------------
   late AnimationController _animationController;
   late Animation<double> _levelProgressAnimation;
 
   @override
   void initState() {
     super.initState();
+
+    // контроллер анимации
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
     );
 
+    // анимация заполнения уровня
     _levelProgressAnimation =
-        Tween<double>(begin: 0, end: 0.82).animate(CurvedAnimation(
-      parent: _animationController,
-      curve: Curves.easeInOut,
-    ));
+        Tween<double>(begin: 0, end: 0.82).animate(
+      CurvedAnimation(
+        parent: _animationController,
+        curve: Curves.easeInOut,
+      ),
+    );
 
-    _animationController.forward(); // запуск анимации
+    _animationController.forward();
   }
 
   @override
   void dispose() {
     _animationController.dispose();
     super.dispose();
+  }
+
+  // ---------------- ПРОГРЕСС (ЛОГИКА) ----------------
+  double get progress {
+    int done = tasks.where((t) => t.isDone).length;
+    return tasks.isEmpty ? 0 : done / tasks.length;
   }
 
   @override
@@ -48,7 +80,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 child: Column(
                   children: [
                     _buildLevelSection(),
-                    _buildMascot(), // маскот
+                    _buildMascot(),
                     _buildTasksCard(),
                     _buildProgressCard(),
                   ],
@@ -61,6 +93,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
+  // ---------------- HEADER ----------------
   Widget _buildHeader() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -89,16 +122,19 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ---------------- LEVEL ----------------
+  // ---------------- УРОВЕНЬ + ГРАДИЕНТ ----------------
   Widget _buildLevelSection() {
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Добрый день, user',
-              style: TextStyle(color: Colors.white70)),
+          const Text(
+            'Добрый день, user',
+            style: TextStyle(color: Colors.white70),
+          ),
           const SizedBox(height: 10),
+
           const Text(
             'Уровень 7',
             style: TextStyle(
@@ -107,27 +143,52 @@ class _ProfileScreenState extends State<ProfileScreen>
               fontWeight: FontWeight.bold,
             ),
           ),
+
           const SizedBox(height: 5),
+
           const Text(
             'Опыт: 82/100',
             style: TextStyle(color: Colors.white70),
           ),
-          const SizedBox(height: 10),
 
-          // Градиентный прогресс бар с анимацией
+          const SizedBox(height: 15),
+
+          // 🔥 ГРАДИЕНТНЫЙ ПРОГРЕСС БАР
           AnimatedBuilder(
             animation: _levelProgressAnimation,
             builder: (context, child) {
-              return ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: LinearProgressIndicator(
-                  minHeight: 10,
-                  value: _levelProgressAnimation.value,
-                  backgroundColor: Colors.white10,
-                  valueColor: const AlwaysStoppedAnimation(Colors.transparent),
-                  // Используем ShaderMask для градиента
-                  // оборачиваем LinearProgressIndicator
-                ),
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  return Stack(
+                    children: [
+                      // фон прогресса
+                      Container(
+                        height: 12,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          color: Colors.white10,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+
+                      // сам прогресс с градиентом
+                      Container(
+                        height: 12,
+                        width: constraints.maxWidth *
+                            _levelProgressAnimation.value,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          gradient: const LinearGradient(
+                            colors: [
+                              Color(0xFF7B61FF),
+                              Color(0xFF5CE1E6),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               );
             },
           ),
@@ -136,7 +197,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ---------------- MASCOT ----------------
+  // ---------------- МАСКОТ ----------------
   Widget _buildMascot() {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 20),
@@ -147,15 +208,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ---------------- TASKS ----------------
+  // ---------------- КАРТОЧКА ЗАДАЧ ----------------
   Widget _buildTasksCard() {
-    final tasks = [
-      ['Завершить проект', 'Средний', Colors.orange],
-      ['Тренировка в зале', 'Средний', Colors.orange],
-      ['Прочитать 20 страниц', 'Легкий', Colors.teal],
-      ['Написать backend', 'Тяжелый', Colors.deepPurple],
-    ];
-
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       padding: const EdgeInsets.all(15),
@@ -176,64 +230,73 @@ class _ProfileScreenState extends State<ProfileScreen>
             ],
           ),
           const SizedBox(height: 10),
-          // Анимированные задачи
-          ...tasks.map((task) {
-            return TweenAnimationBuilder<double>(
-              tween: Tween<double>(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 800),
-              curve: Curves.easeOut,
-              builder: (context, value, child) {
-                return Opacity(
-                  opacity: value,
-                  child: Transform.translate(
-                    offset: Offset(0, 20 * (1 - value)),
-                    child: _taskItem(task[0] as String, task[1] as String,
-                        task[2] as Color),
-                  ),
-                );
-              },
-            );
-          }),
+
+          // список задач
+          ...tasks.map((task) => _taskItem(task)).toList(),
         ],
       ),
     );
   }
 
-  Widget _taskItem(String title, String difficulty, Color color) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF353A5C),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.check, color: Colors.white54),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(color: Colors.white),
+  // ---------------- ОДНА ЗАДАЧА ----------------
+  Widget _taskItem(Task task) {
+    return GestureDetector(
+      onTap: () {
+        // при клике меняем статус задачи
+        setState(() {
+          task.isDone = !task.isDone;
+        });
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        decoration: BoxDecoration(
+          color: task.isDone
+              ? Colors.green.withOpacity(0.2)
+              : const Color(0xFF353A5C),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              task.isDone ? Icons.check_circle : Icons.circle_outlined,
+              color:
+                  task.isDone ? Colors.greenAccent : Colors.white54,
             ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(20),
+            const SizedBox(width: 10),
+
+            Expanded(
+              child: Text(
+                task.title,
+                style: TextStyle(
+                  color: Colors.white,
+                  decoration: task.isDone
+                      ? TextDecoration.lineThrough
+                      : null,
+                ),
+              ),
             ),
-            child: Text(
-              difficulty,
-              style: const TextStyle(fontSize: 12),
+
+            Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: task.color,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                task.difficulty,
+                style: const TextStyle(fontSize: 12),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  // ---------------- PROGRESS ----------------
+  // ---------------- ПРОГРЕСС КАРТОЧКА ----------------
   Widget _buildProgressCard() {
     return Container(
       margin: const EdgeInsets.all(20),
@@ -244,6 +307,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
       child: Row(
         children: [
+          // круговой прогресс
           Stack(
             alignment: Alignment.center,
             children: [
@@ -251,26 +315,30 @@ class _ProfileScreenState extends State<ProfileScreen>
                 width: 80,
                 height: 80,
                 child: TweenAnimationBuilder<double>(
-                  tween: Tween<double>(begin: 0, end: 0.35),
-                  duration: const Duration(seconds: 2),
+                  tween: Tween<double>(begin: 0, end: progress),
+                  duration: const Duration(seconds: 1),
                   builder: (context, value, child) {
                     return CircularProgressIndicator(
                       value: value,
                       strokeWidth: 8,
                       backgroundColor: Colors.white10,
-                      valueColor:
-                          const AlwaysStoppedAnimation(Colors.cyanAccent),
+                      valueColor: const AlwaysStoppedAnimation(
+                          Colors.cyanAccent),
                     );
                   },
                 ),
               ),
-              const Text(
-                '35%',
-                style: TextStyle(color: Color(0xFFFFFFFF)),
+
+              // текст процентов
+              Text(
+                '${(progress * 100).toInt()}%',
+                style: const TextStyle(color: Colors.white),
               ),
             ],
           ),
+
           const SizedBox(width: 20),
+
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
