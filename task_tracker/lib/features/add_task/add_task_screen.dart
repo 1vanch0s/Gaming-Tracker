@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:task_tracker/main.dart';
+//import 'package:task_tracker/main.dart';
 import '../tasks/models/task.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
