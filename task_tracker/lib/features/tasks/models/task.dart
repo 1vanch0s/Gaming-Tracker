@@ -21,7 +21,7 @@ class Task extends HiveObject {
   final DateTime? deadline;
 
   @HiveField(5)
-  final bool isCompleted;
+  bool isCompleted;
 
   @HiveField(6)
   final DateTime createdAt;
@@ -51,6 +51,39 @@ class Task extends HiveObject {
       difficulty: difficulty ?? this.difficulty,
       deadline: deadline ?? this.deadline,
       isCompleted: isCompleted ?? this.isCompleted,
+    );
+  }
+
+    // Проверяет, является ли задача задачей "на сегодня"
+  bool get isTodayTask {
+    if (deadline == null) return true;
+    final now = DateTime.now();
+    return deadline!.year == now.year &&
+           deadline!.month == now.month &&
+           deadline!.day == now.day;
+  }
+
+  // Для будущего бэкенда — простой JSON
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'title': title,
+      'description': description,
+      'difficulty': difficulty,
+      'deadline': deadline?.toIso8601String(),
+      'isCompleted': isCompleted,
+      'createdAt': createdAt.toIso8601String(),
+    };
+  }
+
+  factory Task.fromJson(Map<String, dynamic> json) {
+    return Task(
+      id: json['id'],
+      title: json['title'],
+      description: json['description'],
+      difficulty: json['difficulty'],
+      deadline: json['deadline'] != null ? DateTime.parse(json['deadline']) : null,
+      isCompleted: json['isCompleted'] ?? false,
     );
   }
 }

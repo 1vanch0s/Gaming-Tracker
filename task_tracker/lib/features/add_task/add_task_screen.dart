@@ -201,6 +201,20 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
                 ),
               ),
 
+              // подсказка для пользователя
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  'Если дату не выбрать — задача автоматически попадёт в раздел «Сегодня»',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey[500],
+                    height: 1.3,
+                  ),
+                ),
+              ),
+
               const SizedBox(height: 40),
 
               // Кнопка создания
