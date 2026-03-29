@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
-  // ---------------- МОДЕЛЬ ЗАДАЧИ ----------------
-class Task {
+  // ---------------- Демо-задачи для UI профиля (не путать с Hive Task) ----------------
+class ProfileDemoTask {
   String title;
   String difficulty;
   Color color;
   bool isDone;
 
-  Task(this.title, this.difficulty, this.color, this.isDone);
+  ProfileDemoTask(this.title, this.difficulty, this.color, this.isDone);
 }
 
 class ProfileScreen extends StatefulWidget {
@@ -22,11 +22,11 @@ class _ProfileScreenState extends State<ProfileScreen>
 
 
   // ---------------- СПИСОК ЗАДАЧ ----------------
-  List<Task> tasks = [
-    Task('Завершить проект', 'Средний', Colors.orange, true),
-    Task('Тренировка в зале', 'Средний', Colors.orange, true),
-    Task('Прочитать 20 страниц', 'Легкий', Colors.teal, false),
-    Task('Написать backend', 'Тяжелый', Colors.deepPurple, false),
+  List<ProfileDemoTask> tasks = [
+    ProfileDemoTask('Завершить проект', 'Средний', Colors.orange, true),
+    ProfileDemoTask('Тренировка в зале', 'Средний', Colors.orange, true),
+    ProfileDemoTask('Прочитать 20 страниц', 'Легкий', Colors.teal, false),
+    ProfileDemoTask('Написать backend', 'Тяжелый', Colors.deepPurple, false),
   ];
 
   // ---------------- АНИМАЦИЯ УРОВНЯ ----------------
@@ -239,7 +239,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ---------------- ОДНА ЗАДАЧА ----------------
-  Widget _taskItem(Task task) {
+  Widget _taskItem(ProfileDemoTask task) {
     return GestureDetector(
       onTap: () {
         // при клике меняем статус задачи
