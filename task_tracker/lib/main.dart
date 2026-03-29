@@ -1,10 +1,35 @@
 import 'package:flutter/material.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'features/tasks/models/task.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/tasks/tasks_screen.dart';
 import 'features/friends/friends_screen.dart';
 import 'features/add_task/add_task_screen.dart';
 
-void main() {
+// Глобальный бокс (будет доступен везде)
+late Box<Task> tasksBox;
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Инициализация Hive
+  final appDocumentDir = await getApplicationDocumentsDirectory();
+  await Hive.initFlutter(appDocumentDir.path);
+
+  // Регистрируем нашу модель Task
+  Hive.registerAdapter(TaskAdapter());
+
+  // Открываем бокс один раз при запуске приложения
+  tasksBox = await Hive.openBox<Task>('tasks');
+
+  // Инициализация дат для русского языка (важно для DateFormat и календаря)
+  await initializeDateFormatting('ru_RU', null);
+
+  // отчистка тасков. раскомментировать, если нужно удалить таски из localstorage и hive
+  //await tasksBox.clear();
+
   runApp(const MyApp());
 }
 
@@ -14,11 +39,11 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Questify', // Название приложения — можешь поменять
+      title: 'Questify',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF6C5CE7), // Фиолетовый — круто для геймификации
+          seedColor: const Color(0xFF6C5CE7),
           brightness: Brightness.dark,
         ),
         useMaterial3: true,
@@ -28,7 +53,6 @@ class MyApp extends StatelessWidget {
   }
 }
 
-// Главный экран с Bottom Navigation
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
@@ -39,21 +63,26 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _currentIndex = 0;
 
+  void goToTasksTab() {
+    setState((){
+      _currentIndex = 1;
+    });
+  }
+
   final List<Widget> _screens = [
-    const ProfileScreen(),   // индекс 0
-    const TasksScreen(),     // индекс 1
-    const SizedBox(),        // индекс 2 — зарезервирован под кнопку +
-    const FriendsScreen(),   // индекс 3
+    const ProfileScreen(),
+    const TasksScreen(),
+    const SizedBox(),
+    const FriendsScreen(),
   ];
 
   void _onItemTapped(int index) {
     if (index == 2) {
-      // Открываем экран добавления задачи как модальное окно
       showModalBottomSheet(
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (context) => const AddTaskScreen(),
+        builder: (context) => AddTaskScreen(onTaskAdded: goToTasksTab),
       );
       return;
     }
@@ -78,22 +107,10 @@ class _MainScreenState extends State<MainScreen> {
         selectedItemColor: const Color(0xFF6C5CE7),
         unselectedItemColor: Colors.grey,
         items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.person),
-            label: 'Профиль',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.task_alt),
-            label: 'Задачи',
-          ),
-          BottomNavigationBarItem(
-            icon: SizedBox.shrink(), // пустой элемент под FAB
-            label: '',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.people),
-            label: 'Друзья',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Профиль'),
+          BottomNavigationBarItem(icon: Icon(Icons.task_alt), label: 'Задачи'),
+          BottomNavigationBarItem(icon: SizedBox.shrink(), label: ''),
+          BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Друзья'),
         ],
       ),
     );
