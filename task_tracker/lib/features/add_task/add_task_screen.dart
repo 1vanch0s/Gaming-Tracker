@@ -41,19 +41,17 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   Future<void> _saveTask() async {
     if (!_formKey.currentState!.validate()) return;
 
-    await initializeDateFormatting('ru_RU', null);
-
     final newTask = Task(
       title: _titleController.text.trim(),
       description: _descriptionController.text.trim().isEmpty
           ? null
           : _descriptionController.text.trim(),
       difficulty: _selectedDifficulty,
-      deadline: _selectedDeadline,
+      deadline: _selectedDeadline ?? DateTime.now(),
     );
 
     // === ЛОКАЛЬНОЕ СОХРАНЕНИЕ (Hive) ===
-    final box = await Hive.openBox<Task>('tasks');
+    final box = await Hive.box<Task>('tasks');
     await box.put(newTask.id, newTask);
 
     // === ЗАГЛУШКА ДЛЯ БЭКЕНДА ===

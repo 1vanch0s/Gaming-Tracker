@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'features/tasks/models/task.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/tasks/tasks_screen.dart';
 import 'features/friends/friends_screen.dart';
 import 'features/add_task/add_task_screen.dart';
+
+// Глобальный бокс (будет доступен везде)
+late Box<Task> tasksBox;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,6 +20,15 @@ void main() async {
 
   // Регистрируем нашу модель Task
   Hive.registerAdapter(TaskAdapter());
+
+  // Открываем бокс один раз при запуске приложения
+  tasksBox = await Hive.openBox<Task>('tasks');
+
+  // Инициализация дат для русского языка (важно для DateFormat и календаря)
+  await initializeDateFormatting('ru_RU', null);
+
+  // отчистка тасков. раскомментировать, если нужно удалить таски из localstorage и hive
+  //await tasksBox.clear();
 
   runApp(const MyApp());
 }
