@@ -1,33 +1,25 @@
-from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 
-import json
-from functools import lru_cache
+from jose import jwt
+from passlib.context import CryptContext
 
-import firebase_admin
-from firebase_admin import auth, credentials
+SECRET_KEY = "dev-secret-key-change-me"
+ALGORITHM = "HS256"
 
-from app.core.config import settings
-
-
-@lru_cache
-def init_firebase() -> bool:
-    if firebase_admin._apps:
-        return True
-
-    if settings.auth_mode != 'firebase':
-        return False
-
-    if settings.firebase_credentials_json:
-        cred_payload = json.loads(settings.firebase_credentials_json)
-        cred = credentials.Certificate(cred_payload)
-        firebase_admin.initialize_app(cred)
-        return True
-
-    firebase_admin.initialize_app()
-    return True
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
-class FirebaseTokenVerifier:
-    def verify(self, token: str) -> dict:
-        init_firebase()
-        return auth.verify_id_token(token, check_revoked=False)
+def hash_password(password: str) -> str:
+    return pwd_context.hash(password)
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    return pwd_context.verify(password, password_hash)
+
+
+def create_access_token(user_id: str) -> str:
+    payload = {
+        "sub": user_id,
+        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)

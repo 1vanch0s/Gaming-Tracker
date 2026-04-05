@@ -13,6 +13,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    auth_provider: Mapped[str] = mapped_column(String(50), default='firebase', nullable=False)
+    auth_provider: Mapped[str] = mapped_column(String(50), default='jwt', nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
 
     tasks = relationship('Task', back_populates='user', cascade='all, delete-orphan')
