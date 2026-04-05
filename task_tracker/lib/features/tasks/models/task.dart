@@ -33,8 +33,9 @@ class Task extends HiveObject {
     required this.difficulty,
     this.deadline,
     this.isCompleted = false,
+    DateTime? createdAt,
   })  : id = id ?? const Uuid().v4(),
-        createdAt = DateTime.now();
+        createdAt = createdAt ?? DateTime.now();
 
   // Метод для создания копии с изменениями (удобно для обновления)
   Task copyWith({
@@ -43,6 +44,7 @@ class Task extends HiveObject {
     int? difficulty,
     DateTime? deadline,
     bool? isCompleted,
+    DateTime? createdAt,
   }) {
     return Task(
       id: id,
@@ -51,6 +53,7 @@ class Task extends HiveObject {
       difficulty: difficulty ?? this.difficulty,
       deadline: deadline ?? this.deadline,
       isCompleted: isCompleted ?? this.isCompleted,
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 

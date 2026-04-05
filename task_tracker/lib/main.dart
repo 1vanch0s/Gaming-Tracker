@@ -1,34 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'features/tasks/models/task.dart';
-import 'features/profile/profile_screen.dart';
-import 'features/tasks/tasks_screen.dart';
-import 'features/friends/friends_screen.dart';
-import 'features/add_task/add_task_screen.dart';
 
-// Глобальный бокс (будет доступен везде)
+import 'package:task_tracker/core/auth/auth_storage.dart';
+import 'package:task_tracker/features/auth/login_screen.dart';
+import 'package:task_tracker/features/profile/profile_screen.dart';
+import 'package:task_tracker/features/tasks/models/task.dart';
+import 'package:task_tracker/features/tasks/tasks_screen.dart';
+import 'package:task_tracker/features/friends/friends_screen.dart';
+import 'package:task_tracker/features/add_task/add_task_screen.dart';
+
+// Глобальный бокс
 late Box<Task> tasksBox;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Инициализация Hive
-  final appDocumentDir = await getApplicationDocumentsDirectory();
-  await Hive.initFlutter(appDocumentDir.path);
-
-  // Регистрируем нашу модель Task
+  await Hive.initFlutter();
   Hive.registerAdapter(TaskAdapter());
-
-  // Открываем бокс один раз при запуске приложения
   tasksBox = await Hive.openBox<Task>('tasks');
 
-  // Инициализация дат для русского языка (важно для DateFormat и календаря)
   await initializeDateFormatting('ru_RU', null);
 
-  // отчистка тасков. раскомментировать, если нужно удалить таски из localstorage и hive
-  //await tasksBox.clear();
+  // await tasksBox.clear();
 
   runApp(const MyApp());
 }
@@ -48,7 +42,33 @@ class MyApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const MainScreen(),
+      home: const AppStartScreen(),
+    );
+  }
+}
+
+class AppStartScreen extends StatelessWidget {
+  const AppStartScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: AuthStorage.hasToken(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+
+        if (snapshot.data == true) {
+          return const MainScreen();
+        }
+
+        return const LoginScreen();
+      },
     );
   }
 }
@@ -64,12 +84,12 @@ class _MainScreenState extends State<MainScreen> {
   int _currentIndex = 0;
 
   void goToTasksTab() {
-    setState((){
+    setState(() {
       _currentIndex = 1;
     });
   }
 
-  final List<Widget> _screens = [
+  late final List<Widget> _screens = [
     const ProfileScreen(),
     const TasksScreen(),
     const SizedBox(),
@@ -82,10 +102,11 @@ class _MainScreenState extends State<MainScreen> {
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (context) => AddTaskScreen(onTaskAdded: goToTasksTab),
+        builder: (_) => AddTaskScreen(onTaskAdded: goToTasksTab),
       );
       return;
     }
+
     setState(() => _currentIndex = index);
   }
 
@@ -107,10 +128,22 @@ class _MainScreenState extends State<MainScreen> {
         selectedItemColor: const Color(0xFF6C5CE7),
         unselectedItemColor: Colors.grey,
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Профиль'),
-          BottomNavigationBarItem(icon: Icon(Icons.task_alt), label: 'Задачи'),
-          BottomNavigationBarItem(icon: SizedBox.shrink(), label: ''),
-          BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Друзья'),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.person),
+            label: 'Профиль',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.task_alt),
+            label: 'Задачи',
+          ),
+          BottomNavigationBarItem(
+            icon: SizedBox.shrink(),
+            label: '',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.people),
+            label: 'Друзья',
+          ),
         ],
       ),
     );

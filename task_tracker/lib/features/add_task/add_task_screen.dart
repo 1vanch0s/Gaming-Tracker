@@ -1,9 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
-//import 'package:task_tracker/main.dart';
-import '../tasks/models/task.dart';
-import 'package:intl/date_symbol_data_local.dart';
+import 'package:task_tracker/core/api/task_api.dart';
 
 class AddTaskScreen extends StatefulWidget {
 
@@ -41,31 +38,30 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   Future<void> _saveTask() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final newTask = Task(
-      title: _titleController.text.trim(),
-      description: _descriptionController.text.trim().isEmpty
-          ? null
-          : _descriptionController.text.trim(),
-      difficulty: _selectedDifficulty,
-      deadline: _selectedDeadline ?? DateTime.now(),
-    );
+    try {
+      await TaskApi.createTask(
+        title: _titleController.text.trim(),
+        description: _descriptionController.text.trim().isEmpty
+            ? null
+            : _descriptionController.text.trim(),
+        difficulty: _selectedDifficulty,
+        dueDate: _selectedDeadline,
+      );
 
-    // === ЛОКАЛЬНОЕ СОХРАНЕНИЕ (Hive) ===
-    final box = await Hive.box<Task>('tasks');
-    await box.put(newTask.id, newTask);
+      if (!mounted) return;
 
-    // === ЗАГЛУШКА ДЛЯ БЭКЕНДА ===
-    // TODO: Здесь потом будет вызов API
-    // await TaskRepository().createTask(newTask.toJson()); // пример
-
-    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Задача успешно добавлена! 🎉')),
       );
-      Navigator.pop(context); // закрываем bottom sheet
 
-      //переходим на taskScreen
+      Navigator.pop(context);
       widget.onTaskAdded?.call();
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка создания задачи: $e')),
+      );
     }
   }
 
@@ -92,148 +88,144 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     }
   }
 
-  @override
+    @override
   Widget build(BuildContext context) {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.92,
-      decoration: const BoxDecoration(
-        color: Color(0xFF1F1F2E),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Заголовок
-              const Text(
-                'Новая задача',
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 32),
-
-              // Название задачи (обязательное)
-              TextFormField(
-                controller: _titleController,
-                decoration: const InputDecoration(
-                  labelText: 'Название задачи *',
-                  border: OutlineInputBorder(),
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        height: MediaQuery.of(context).size.height * 0.92,
+        decoration: const BoxDecoration(
+          color: Color(0xFF1F1F2E),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Новая задача',
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
                 ),
-                validator: (value) =>
-                    value == null || value.trim().isEmpty ? 'Введите название' : null,
-                textCapitalization: TextCapitalization.sentences,
-              ),
-              const SizedBox(height: 20),
+                const SizedBox(height: 32),
 
-              // Описание (опционально)
-              TextFormField(
-                controller: _descriptionController,
-                decoration: const InputDecoration(
-                  labelText: 'Описание',
-                  border: OutlineInputBorder(),
-                  alignLabelWithHint: true,
+                TextFormField(
+                  controller: _titleController,
+                  decoration: const InputDecoration(
+                    labelText: 'Название задачи *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) =>
+                      value == null || value.trim().isEmpty ? 'Введите название' : null,
+                  textCapitalization: TextCapitalization.sentences,
                 ),
-                maxLines: 3,
-                textCapitalization: TextCapitalization.sentences,
-              ),
-              const SizedBox(height: 24),
+                const SizedBox(height: 20),
 
-              // Уровень сложности
-              const Text('Сложность *', style: TextStyle(fontSize: 16)),
-              const SizedBox(height: 12),
-              Row(
-                children: List.generate(3, (index) {
-                  final level = index + 1;
-                  final isSelected = _selectedDifficulty == level;
-                  return Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: ChoiceChip(
-                        label: Text(_difficultyLabels[index]),
-                        selected: isSelected,
-                        onSelected: (_) => setState(() => _selectedDifficulty = level),
-                        backgroundColor: Colors.grey[800],
-                        selectedColor: _difficultyColors[index].withOpacity(0.3),
-                        labelStyle: TextStyle(
-                          color: isSelected ? _difficultyColors[index] : Colors.white,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                TextFormField(
+                  controller: _descriptionController,
+                  decoration: const InputDecoration(
+                    labelText: 'Описание',
+                    border: OutlineInputBorder(),
+                    alignLabelWithHint: true,
+                  ),
+                  maxLines: 3,
+                  textCapitalization: TextCapitalization.sentences,
+                ),
+                const SizedBox(height: 24),
+
+                const Text('Сложность *', style: TextStyle(fontSize: 16)),
+                const SizedBox(height: 12),
+                Row(
+                  children: List.generate(3, (index) {
+                    final level = index + 1;
+                    final isSelected = _selectedDifficulty == level;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: ChoiceChip(
+                          label: Text(_difficultyLabels[index]),
+                          selected: isSelected,
+                          onSelected: (_) => setState(() => _selectedDifficulty = level),
+                          backgroundColor: Colors.grey[800],
+                          selectedColor: _difficultyColors[index].withValues(alpha: 0.3),
+                          labelStyle: TextStyle(
+                            color: isSelected ? _difficultyColors[index] : Colors.white,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 24),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 24),
 
-              // Дедлайн (опционально)
-              const Text('Дедлайн', style: TextStyle(fontSize: 16)),
-              const SizedBox(height: 8),
-              InkWell(
-                onTap: _pickDeadline,
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.calendar_today),
-                      const SizedBox(width: 12),
-                      Text(
-                        _selectedDeadline == null
-                            ? 'Выбрать дату'
-                            : DateFormat('dd MMMM yyyy', 'ru').format(_selectedDeadline!),
-                        style: const TextStyle(fontSize: 16),
-                      ),
-                      const Spacer(),
-                      if (_selectedDeadline != null)
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => setState(() => _selectedDeadline = null),
+                const Text('Дедлайн', style: TextStyle(fontSize: 16)),
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: _pickDeadline,
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.calendar_today),
+                        const SizedBox(width: 12),
+                        Text(
+                          _selectedDeadline == null
+                              ? 'Выбрать дату'
+                              : DateFormat('dd MMMM yyyy', 'ru').format(_selectedDeadline!),
+                          style: const TextStyle(fontSize: 16),
                         ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // подсказка для пользователя
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Text(
-                  'Если дату не выбрать — задача автоматически попадёт в раздел «Сегодня»',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.grey[500],
-                    height: 1.3,
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 40),
-
-              // Кнопка создания
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: ElevatedButton(
-                  onPressed: _saveTask,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF6C5CE7),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                        const Spacer(),
+                        if (_selectedDeadline != null)
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setState(() => _selectedDeadline = null),
+                          ),
+                      ],
                     ),
                   ),
-                  child: const Text(
-                    'Создать задачу',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(
+                    'Если дату не выбрать — задача автоматически попадёт в раздел «Сегодня»',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey[500],
+                      height: 1.3,
+                    ),
                   ),
                 ),
-              ),
-            ],
+
+                const SizedBox(height: 40),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: ElevatedButton(
+                    onPressed: _saveTask,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF6C5CE7),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: const Text(
+                      'Создать задачу',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

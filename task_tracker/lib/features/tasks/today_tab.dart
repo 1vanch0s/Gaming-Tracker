@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:task_tracker/core/api/task_api.dart';
 import 'package:task_tracker/features/add_task/add_task_screen.dart';
-import 'package:task_tracker/features/tasks/models/task.dart';
 import 'models/task.dart';
-//import 'lib/features/add_task/add_task_screen.dart';   // для кнопки добавления
 
 class TodayTab extends StatefulWidget {
   const TodayTab({super.key});
@@ -13,6 +11,25 @@ class TodayTab extends StatefulWidget {
 }
 
 class _TodayTabState extends State<TodayTab> {
+  late Future<List<Task>> _tasksFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _tasksFuture = _loadTasks();
+  }
+
+  Future<List<Task>> _loadTasks() async {
+    final tasks = await TaskApi.getTasks();
+    return tasks.where((task) => task.isTodayTask).toList();
+  }
+
+  Future<void> _refreshTasks() async {
+    setState(() {
+      _tasksFuture = _loadTasks();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -25,22 +42,41 @@ class _TodayTabState extends State<TodayTab> {
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
-            onPressed: () {
-              showModalBottomSheet(
+            onPressed: () async {
+              await showModalBottomSheet(
                 context: context,
                 isScrollControlled: true,
                 backgroundColor: Colors.transparent,
-                builder: (_) => const AddTaskScreen(),
+                builder: (_) => AddTaskScreen(
+                  onTaskAdded: _refreshTasks,
+                ),
               );
+
+              await _refreshTasks();
             },
           ),
         ],
       ),
-      body: ValueListenableBuilder<Box<Task>>(
-        valueListenable: Hive.box<Task>('tasks').listenable(),
-        builder: (context, box, _) {
-          // Фильтруем задачи "на сегодня"
-          final todayTasks = box.values.where((task) => task.isTodayTask).toList();
+      body: FutureBuilder<List<Task>>(
+        future: _tasksFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Ошибка загрузки задач:\n${snapshot.error}',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+
+          final todayTasks = snapshot.data ?? [];
 
           if (todayTasks.isEmpty) {
             return const Center(
@@ -60,13 +96,16 @@ class _TodayTabState extends State<TodayTab> {
             );
           }
 
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: todayTasks.length,
-            itemBuilder: (context, index) {
-              final task = todayTasks[index];
-              return _buildTaskCard(task);
-            },
+          return RefreshIndicator(
+            onRefresh: _refreshTasks,
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: todayTasks.length,
+              itemBuilder: (context, index) {
+                final task = todayTasks[index];
+                return _buildTaskCard(task);
+              },
+            ),
           );
         },
       ),
@@ -90,7 +129,7 @@ class _TodayTabState extends State<TodayTab> {
           width: 32,
           height: 32,
           decoration: BoxDecoration(
-            color: color.withOpacity(0.2),
+            color: color.withValues(alpha: 0.2),
             shape: BoxShape.circle,
           ),
           child: Icon(Icons.flag, color: color),
@@ -110,12 +149,18 @@ class _TodayTabState extends State<TodayTab> {
         trailing: Checkbox(
           value: task.isCompleted,
           onChanged: (value) async {
-            // TODO: Заглушка для бэкенда
-            // await TaskApi.updateTask(task.id, completed: value!);
-
-            task.isCompleted = value ?? false;
-            await task.save(); // сохраняем в Hive
-            setState(() {});
+            try {
+              await TaskApi.updateTaskStatus(
+                taskId: task.id,
+                isCompleted: value ?? false,
+              );
+              await _refreshTasks();
+            } catch (e) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Ошибка обновления: $e')),
+              );
+            }
           },
         ),
       ),

@@ -79,12 +79,11 @@ class _CalendarTabState extends State<CalendarTab> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: events.take(3).map((task) {
-                      final color = (task as Task).difficulty == 1
-                          ? Colors.green
-                          : (task as Task).difficulty == 2
-                              ? Colors.orange
-                              : Colors.red;
-
+                      final color = task.difficulty == 1
+                        ? Colors.green
+                        : task.difficulty == 2
+                            ? Colors.orange
+                            : Colors.red;
                       return Container(
                         margin: const EdgeInsets.symmetric(horizontal: 1),
                         width: 6,
@@ -173,7 +172,7 @@ class _CalendarTabState extends State<CalendarTab> {
         leading: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: color.withOpacity(0.2),
+            color: color.withValues(alpha: 0.2),
             shape: BoxShape.circle,
           ),
           child: Icon(Icons.flag, color: color),
