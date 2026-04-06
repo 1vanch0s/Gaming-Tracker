@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:task_tracker/core/api/api_exceptions.dart';
+import 'package:task_tracker/core/api/auth_api.dart';
 import 'package:task_tracker/features/auth/register_screen.dart';
 import 'package:task_tracker/main.dart';
-import 'package:task_tracker/core/api/auth_api.dart';
-
 
 class LoginScreen extends StatefulWidget {
   final Future<void> Function(String email, String password)? onLogin;
@@ -28,33 +28,62 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-    Future<void> _submit() async {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
+    FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
 
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
     try {
-      await AuthApi.login(
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
-      );
+      if (widget.onLogin != null) {
+        await widget.onLogin!(email, password);
+      } else {
+        await AuthApi.login(
+          email: email,
+          password: password,
+        );
+      }
 
       if (!mounted) return;
 
-      Navigator.pushReplacement(
-        context,
+      Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainScreen()),
+        (route) => false,
       );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ошибка входа: $e')),
-      );
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } on Exception catch (e) {
+      _showError(_extractErrorMessage(e));
+    } catch (_) {
+      _showError('Не удалось войти. Попробуй еще раз');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+  }
+
+  String _extractErrorMessage(Object error) {
+    final text = error.toString();
+
+    if (text.startsWith('Exception: ')) {
+      return text.replaceFirst('Exception: ', '');
+    }
+
+    return text;
   }
 
   @override
@@ -96,7 +125,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Text(
+                    const Text(
                       'Войди, чтобы продолжить работу в Tracker AI',
                       style: TextStyle(
                         color: Colors.grey,
@@ -129,10 +158,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       prefixIcon: Icons.lock_outline_rounded,
                       obscureText: _obscurePassword,
                       validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
+                        if (value == null || value.isEmpty) {
                           return 'Введите пароль';
                         }
-                        if (value.trim().length < 6) {
+                        if (value.length < 6) {
                           return 'Минимум 6 символов';
                         }
                         return null;
@@ -186,13 +215,25 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 18),
                     Center(
                       child: TextButton(
-                        onPressed: () {
-                          Navigator.push(
+                        onPressed: () async {
+                          final result = await Navigator.push<bool>(
                             context,
                             MaterialPageRoute(
                               builder: (_) => const RegisterScreen(),
                             ),
                           );
+
+                          if (!mounted) return;
+
+                          if (result == true) {
+                            ScaffoldMessenger.of(context)
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(
+                                const SnackBar(
+                                  content: Text('Аккаунт создан. Теперь войди.'),
+                                ),
+                              );
+                          }
                         },
                         child: const Text(
                           'Нет аккаунта? Зарегистрироваться',

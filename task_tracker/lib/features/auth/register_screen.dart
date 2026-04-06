@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/api/auth_api.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -34,32 +35,57 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
+    FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
 
+    final name = _nameController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
     try {
-      await AuthApi.register(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
-      );
+      if (widget.onRegister != null) {
+        await widget.onRegister!(name, email, password);
+      } else {
+        await AuthApi.register(
+          name: name,
+          email: email,
+          password: password,
+        );
+      }
 
       if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Аккаунт создан. Теперь войди.')),
-      );
-
-      Navigator.pop(context);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ошибка регистрации: $e')),
-      );
+      Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } on Exception catch (e) {
+      _showError(_extractErrorMessage(e));
+    } catch (_) {
+      _showError('Не удалось зарегистрироваться. Попробуй еще раз');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+  }
+
+  String _extractErrorMessage(Object error) {
+    final text = error.toString();
+
+    if (text.startsWith('Exception: ')) {
+      return text.replaceFirst('Exception: ', '');
+    }
+
+    return text;
   }
 
   @override
@@ -109,7 +135,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Text(
+                    const Text(
                       'Зарегистрируйся и начни отслеживать задачи и прогресс',
                       style: TextStyle(
                         color: Colors.grey,
@@ -158,10 +184,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       prefixIcon: Icons.lock_outline_rounded,
                       obscureText: _obscurePassword,
                       validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
+                        if (value == null || value.isEmpty) {
                           return 'Введите пароль';
                         }
-                        if (value.trim().length < 6) {
+                        if (value.length < 6) {
                           return 'Минимум 6 символов';
                         }
                         return null;
@@ -186,10 +212,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       prefixIcon: Icons.lock_reset_rounded,
                       obscureText: _obscureConfirmPassword,
                       validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
+                        if (value == null || value.isEmpty) {
                           return 'Повтори пароль';
                         }
-                        if (value.trim() != _passwordController.text.trim()) {
+                        if (value != _passwordController.text) {
                           return 'Пароли не совпадают';
                         }
                         return null;

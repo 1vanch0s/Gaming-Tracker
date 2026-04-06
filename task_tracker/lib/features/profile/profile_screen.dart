@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../core/api/api_exceptions.dart';
 import '../../core/api/task_api.dart';
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_storage.dart';
+import '../../main.dart';
 import '../add_task/add_task_screen.dart';
 import '../auth/login_screen.dart';
 import '../tasks/models/task.dart';
@@ -72,12 +74,29 @@ class _ProfileScreenState extends State<ProfileScreen>
         _tasks = tasks;
         _isLoadingTasks = false;
       });
+    } on UnauthorizedException {
+      if (mounted) {
+        setState(() {
+          _isLoadingTasks = false;
+        });
+      }
+      await AppSession.handleUnauthorized();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingTasks = false;
+      });
+
+      _showError(e.message);
     } catch (_) {
       if (!mounted) return;
 
       setState(() {
         _isLoadingTasks = false;
       });
+
+      _showError('Не удалось загрузить профиль');
     }
   }
 
@@ -108,18 +127,44 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _toggleTask(Task task) async {
     if (task.id == null) return;
 
-    await TaskApi.updateTaskStatus(
-      taskId: task.id!,
-      isCompleted: !task.isCompleted,
-    );
-    await _loadProfileData();
+    try {
+      await TaskApi.updateTaskStatus(
+        taskId: task.id!,
+        isCompleted: !task.isCompleted,
+      );
+      await _loadProfileData();
+    } on UnauthorizedException {
+      await AppSession.handleUnauthorized();
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } catch (_) {
+      _showError('Не удалось обновить задачу');
+    }
   }
 
   Future<void> _deleteTask(String? taskId) async {
     if (taskId == null) return;
 
-    await TaskApi.deleteTask(taskId);
-    await _loadProfileData();
+    try {
+      await TaskApi.deleteTask(taskId);
+      await _loadProfileData();
+    } on UnauthorizedException {
+      await AppSession.handleUnauthorized();
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } catch (_) {
+      _showError('Не удалось удалить задачу');
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
   }
 
   double get progress {

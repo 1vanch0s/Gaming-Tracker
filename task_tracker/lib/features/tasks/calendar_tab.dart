@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:task_tracker/core/api/api_exceptions.dart';
+import 'package:task_tracker/core/api/task_api.dart';
 import 'package:task_tracker/main.dart';
 import 'models/task.dart';
 
@@ -16,30 +17,96 @@ class _CalendarTabState extends State<CalendarTab> {
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
 
-  // Список задач на выбранный день
+  List<Task> _allTasks = [];
   List<Task> _tasksForSelectedDay = [];
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadTasksForDay(_selectedDay);
+    _loadTasks();
   }
 
-  void _loadTasksForDay(DateTime day) {
-    final box = Hive.box<Task>('tasks');
-    
-    final tasks = box.values.where((task) {
-      if (task.deadline == null) return false; // задачи без дедлайна не показываем в календаре
+  Future<void> _loadTasks() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+      });
+    }
+
+    try {
+      final tasks = await TaskApi.getTasks();
+
+      if (!mounted) return;
+
+      setState(() {
+        _allTasks = tasks.where((task) => task.deadline != null).toList();
+        _tasksForSelectedDay = _tasksForDay(_selectedDay);
+        _isLoading = false;
+      });
+    } on UnauthorizedException {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+      await AppSession.handleUnauthorized();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+      });
+
+      _showError(e.message);
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+      });
+
+      _showError('Не удалось загрузить календарь');
+    }
+  }
+
+  List<Task> _tasksForDay(DateTime day) {
+    return _allTasks.where((task) {
+      if (task.deadline == null) return false;
       return isSameDay(task.deadline!, day);
     }).toList();
-
-    setState(() {
-      _tasksForSelectedDay = tasks;
-    });
   }
 
   bool isSameDay(DateTime a, DateTime b) {
     return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  void _onDaySelected(DateTime selectedDay, DateTime focusedDay) {
+    setState(() {
+      _selectedDay = selectedDay;
+      _focusedDay = focusedDay;
+      _tasksForSelectedDay = _tasksForDay(selectedDay);
+    });
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+  }
+
+  String _extractErrorMessage(Object error) {
+    final text = error.toString();
+
+    if (text.startsWith('Exception: ')) {
+      return text.replaceFirst('Exception: ', '');
+    }
+
+    return text;
   }
 
   @override
@@ -52,107 +119,97 @@ class _CalendarTabState extends State<CalendarTab> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: Column(
-        children: [
-          // Календарь
-          TableCalendar<Task>(
-            firstDay: DateTime.now().subtract(const Duration(days: 365)),
-            lastDay: DateTime.now().add(const Duration(days: 365)),
-            focusedDay: _focusedDay,
-            selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-            
-            // === НОВОЕ: Цветные маркеры под датами ===
-            eventLoader: (day) {
-              return tasksBox.values.where((task) {
-                if (task.deadline == null) return false;
-                return isSameDay(task.deadline!, day);
-              }).toList();
-            },
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                TableCalendar<Task>(
+                  firstDay: DateTime.now().subtract(const Duration(days: 365)),
+                  lastDay: DateTime.now().add(const Duration(days: 365)),
+                  focusedDay: _focusedDay,
+                  selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                  eventLoader: (day) {
+                    return _tasksForDay(day);
+                  },
+                  calendarBuilders: CalendarBuilders(
+                    markerBuilder: (context, day, events) {
+                      if (events.isEmpty) return null;
 
-            calendarBuilders: CalendarBuilders(
-              markerBuilder: (context, day, events) {
-                if (events.isEmpty) return null;
+                      return Positioned(
+                        bottom: 4,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: events.take(3).map((task) {
+                            final color = task.difficulty == 1
+                                ? Colors.green
+                                : task.difficulty == 2
+                                    ? Colors.orange
+                                    : Colors.red;
 
-                // Показываем до 3 точек разных цветов
-                return Positioned(
-                  bottom: 4,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: events.take(3).map((task) {
-                      final color = task.difficulty == 1
-                        ? Colors.green
-                        : task.difficulty == 2
-                            ? Colors.orange
-                            : Colors.red;
-                      return Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 1),
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle,
+                            return Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 1),
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                              ),
+                            );
+                          }).toList(),
                         ),
                       );
-                    }).toList(),
-                  ),
-                );
-              },
-            ),
-            // ===========================================
-
-            onDaySelected: (selectedDay, focusedDay) {
-              setState(() {
-                _selectedDay = selectedDay;
-                _focusedDay = focusedDay;
-              });
-              _loadTasksForDay(selectedDay);
-            },
-
-            calendarStyle: const CalendarStyle(
-              todayDecoration: BoxDecoration(
-                color: Color(0xFF6C5CE7),
-                shape: BoxShape.circle,
-              ),
-              selectedDecoration: BoxDecoration(
-                color: Color(0xFF6C5CE7),
-                shape: BoxShape.circle,
-              ),
-            ),
-            headerStyle: const HeaderStyle(
-              formatButtonVisible: false,
-              titleCentered: true,
-            ),
-          ),
-
-          const Divider(height: 1),
-
-          // Список задач на выбранный день
-          Expanded(
-            child: _tasksForSelectedDay.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.event_busy, size: 70, color: Colors.grey),
-                        const SizedBox(height: 16),
-                        Text(
-                          'На ${DateFormat('dd MMMM yyyy', 'ru').format(_selectedDay)} задач нет',
-                          style: const TextStyle(fontSize: 18),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _tasksForSelectedDay.length,
-                    itemBuilder: (context, index) {
-                      final task = _tasksForSelectedDay[index];
-                      return _buildTaskCard(task);
                     },
                   ),
-          ),
-        ],
-      ),
+                  onDaySelected: _onDaySelected,
+                  calendarStyle: const CalendarStyle(
+                    todayDecoration: BoxDecoration(
+                      color: Color(0xFF6C5CE7),
+                      shape: BoxShape.circle,
+                    ),
+                    selectedDecoration: BoxDecoration(
+                      color: Color(0xFF6C5CE7),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  headerStyle: const HeaderStyle(
+                    formatButtonVisible: false,
+                    titleCentered: true,
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: _tasksForSelectedDay.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.event_busy,
+                                size: 70,
+                                color: Colors.grey,
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                'На ${DateFormat('dd MMMM yyyy', 'ru').format(_selectedDay)} задач нет',
+                                style: const TextStyle(fontSize: 18),
+                              ),
+                            ],
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _loadTasks,
+                          child: ListView.builder(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: _tasksForSelectedDay.length,
+                            itemBuilder: (context, index) {
+                              final task = _tasksForSelectedDay[index];
+                              return _buildTaskCard(task);
+                            },
+                          ),
+                        ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -192,11 +249,24 @@ class _CalendarTabState extends State<CalendarTab> {
         trailing: Checkbox(
           value: task.isCompleted,
           onChanged: (value) async {
-            task.isCompleted = value ?? false;
-            await task.save();
+            if (task.id == null) {
+              _showError('Не найден id задачи');
+              return;
+            }
 
-            // Перезагружаем список задач на выбранный день
-            _loadTasksForDay(_selectedDay);
+            try {
+              await TaskApi.updateTaskStatus(
+                taskId: task.id!,
+                isCompleted: value ?? false,
+              );
+              await _loadTasks();
+            } on UnauthorizedException {
+              await AppSession.handleUnauthorized();
+            } on ApiException catch (e) {
+              _showError(e.message);
+            } catch (e) {
+              _showError(_extractErrorMessage(e));
+            }
           },
         ),
       ),

@@ -17,7 +17,6 @@ class TasksScreen extends StatelessWidget {
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
-            // Карточка 1 — Календарь
             _buildOptionCard(
               context,
               icon: Icons.calendar_today,
@@ -31,10 +30,7 @@ class TasksScreen extends StatelessWidget {
                 );
               },
             ),
-
             const SizedBox(height: 16),
-
-            // Карточка 2 — Сегодня
             _buildOptionCard(
               context,
               icon: Icons.today,
@@ -48,10 +44,7 @@ class TasksScreen extends StatelessWidget {
                 );
               },
             ),
-
             const SizedBox(height: 16),
-
-            // Карточка 3 — Task Dump
             _buildOptionCard(
               context,
               icon: Icons.archive_outlined,
@@ -71,7 +64,6 @@ class TasksScreen extends StatelessWidget {
     );
   }
 
-  // Вспомогательный метод для создания красивых карточек
   Widget _buildOptionCard(
     BuildContext context, {
     required IconData icon,

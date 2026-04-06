@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/api/task_api.dart';
 import 'package:task_tracker/features/add_task/add_task_screen.dart';
+import 'package:task_tracker/main.dart';
 import 'models/task.dart';
 
 class TodayTab extends StatefulWidget {
@@ -20,14 +22,49 @@ class _TodayTabState extends State<TodayTab> {
   }
 
   Future<List<Task>> _loadTasks() async {
-    final tasks = await TaskApi.getTasks();
-    return tasks.where((task) => task.isTodayTask).toList();
+    try {
+      final tasks = await TaskApi.getTasks();
+      return tasks.where((task) => task.isTodayTask).toList();
+    } on UnauthorizedException {
+      await AppSession.handleUnauthorized();
+      rethrow;
+    }
   }
 
   Future<void> _refreshTasks() async {
     setState(() {
       _tasksFuture = _loadTasks();
     });
+
+    try {
+      await _tasksFuture;
+    } on UnauthorizedException {
+      // редирект уже выполнен в _loadTasks
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } catch (_) {
+      _showError('Не удалось загрузить задачи');
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+  }
+
+  String _extractErrorMessage(Object error) {
+    final text = error.toString();
+
+    if (text.startsWith('Exception: ')) {
+      return text.replaceFirst('Exception: ', '');
+    }
+
+    return text;
   }
 
   @override
@@ -65,11 +102,21 @@ class _TodayTabState extends State<TodayTab> {
           }
 
           if (snapshot.hasError) {
+            final error = snapshot.error;
+
+            if (error is UnauthorizedException) {
+              return const SizedBox.shrink();
+            }
+
+            final message = error is ApiException
+                ? error.message
+                : _extractErrorMessage(error ?? 'Не удалось загрузить задачи');
+
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Ошибка загрузки задач:\n${snapshot.error}',
+                  message,
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -90,7 +137,10 @@ class _TodayTabState extends State<TodayTab> {
                     style: TextStyle(fontSize: 18),
                   ),
                   SizedBox(height: 8),
-                  Text('Добавь первую задачу!', style: TextStyle(color: Colors.grey)),
+                  Text(
+                    'Добавь первую задачу!',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 ],
               ),
             );
@@ -149,17 +199,23 @@ class _TodayTabState extends State<TodayTab> {
         trailing: Checkbox(
           value: task.isCompleted,
           onChanged: (value) async {
+            if (task.id == null) {
+              _showError('Не найден id задачи');
+              return;
+            }
+
             try {
               await TaskApi.updateTaskStatus(
-                taskId: task.id,
+                taskId: task.id!,
                 isCompleted: value ?? false,
               );
               await _refreshTasks();
+            } on UnauthorizedException {
+              await AppSession.handleUnauthorized();
+            } on ApiException catch (e) {
+              _showError(e.message);
             } catch (e) {
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Ошибка обновления: $e')),
-              );
+              _showError(_extractErrorMessage(e));
             }
           },
         ),

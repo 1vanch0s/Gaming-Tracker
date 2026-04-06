@@ -1,19 +1,44 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/auth/auth_storage.dart';
 import 'package:task_tracker/features/tasks/models/task.dart';
 
 class TaskApi {
   static const String _baseUrl = 'http://10.0.2.2:8000/api/v1';
+  static const Duration _timeout = Duration(seconds: 10);
 
   static Future<Map<String, String>> _headers() async {
     final token = await AuthStorage.getToken();
 
     return {
-      'Content-Type': 'application/json',
+      'Content-Type': 'application/json; charset=UTF-8',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
+  }
+
+  static Future<http.Response> _authorizedRequest(
+    Future<http.Response> Function() request,
+  ) async {
+    try {
+      final response = await request().timeout(_timeout);
+
+      if (response.statusCode == 401) {
+        await AuthStorage.clear();
+        throw UnauthorizedException();
+      }
+
+      return response;
+    } on SocketException {
+      throw ApiException('Нет соединения с сервером');
+    } on TimeoutException {
+      throw ApiException('Сервер не отвечает');
+    } on FormatException {
+      throw ApiException('Некорректный ответ от сервера');
+    }
   }
 
   static String _priorityFromDifficulty(int difficulty) {
@@ -60,16 +85,23 @@ class TaskApi {
 
   static Future<List<Task>> getTasks() async {
     final uri = Uri.parse('$_baseUrl/tasks');
-    final response = await http.get(
-      uri,
-      headers: await _headers(),
+
+    final response = await _authorizedRequest(
+      () async => http.get(
+        uri,
+        headers: await _headers(),
+      ),
     );
 
     if (response.statusCode != 200) {
-      throw Exception('Не удалось получить задачи: ${response.body}');
+      throw ApiException(_extractError(
+        response,
+        fallback: 'Не удалось получить задачи',
+      ));
     }
 
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final responseText = utf8.decode(response.bodyBytes);
+    final data = jsonDecode(responseText) as Map<String, dynamic>;
     final items = (data['items'] as List<dynamic>? ?? [])
         .cast<Map<String, dynamic>>();
 
@@ -92,17 +124,24 @@ class TaskApi {
       'due_date': dueDate?.toUtc().toIso8601String(),
     };
 
-    final response = await http.post(
-      uri,
-      headers: await _headers(),
-      body: jsonEncode(body),
+    final response = await _authorizedRequest(
+      () async => http.post(
+        uri,
+        headers: await _headers(),
+        body: jsonEncode(body),
+        encoding: utf8,
+      ),
     );
 
     if (response.statusCode != 201) {
-      throw Exception('Не удалось создать задачу: ${response.body}');
+      throw ApiException(_extractError(
+        response,
+        fallback: 'Не удалось создать задачу',
+      ));
     }
 
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final responseText = utf8.decode(response.bodyBytes);
+    final data = jsonDecode(responseText) as Map<String, dynamic>;
     return _taskFromApi(data);
   }
 
@@ -116,44 +155,96 @@ class TaskApi {
       'status': isCompleted ? 'done' : 'in_progress',
     };
 
-    final response = await http.patch(
-      uri,
-      headers: await _headers(),
-      body: jsonEncode(body),
+    final response = await _authorizedRequest(
+      () async => http.patch(
+        uri,
+        headers: await _headers(),
+        body: jsonEncode(body),
+        encoding: utf8,
+      ),
     );
 
     if (response.statusCode != 200) {
-      throw Exception('Не удалось обновить задачу: ${response.body}');
+      throw ApiException(_extractError(
+        response,
+        fallback: 'Не удалось обновить задачу',
+      ));
     }
 
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final responseText = utf8.decode(response.bodyBytes);
+    final data = jsonDecode(responseText) as Map<String, dynamic>;
     return _taskFromApi(data);
   }
 
   static Future<void> deleteTask(String taskId) async {
     final uri = Uri.parse('$_baseUrl/tasks/$taskId');
 
-    final response = await http.delete(
-      uri,
-      headers: await _headers(),
+    final response = await _authorizedRequest(
+      () async => http.delete(
+        uri,
+        headers: await _headers(),
+      ),
     );
 
     if (response.statusCode != 204) {
-      throw Exception('Не удалось удалить задачу: ${response.body}');
+      throw ApiException(_extractError(
+        response,
+        fallback: 'Не удалось удалить задачу',
+      ));
     }
   }
 
   static Future<Map<String, dynamic>> getSummary() async {
     final uri = Uri.parse('$_baseUrl/tasks/summary');
-    final response = await http.get(
-      uri,
-      headers: await _headers(),
+
+    final response = await _authorizedRequest(
+      () async => http.get(
+        uri,
+        headers: await _headers(),
+      ),
     );
 
     if (response.statusCode != 200) {
-      throw Exception('Не удалось получить summary: ${response.body}');
+      throw ApiException(_extractError(
+        response,
+        fallback: 'Не удалось получить summary',
+      ));
     }
 
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    final responseText = utf8.decode(response.bodyBytes);
+    return jsonDecode(responseText) as Map<String, dynamic>;
+  }
+
+  static String _extractError(
+    http.Response response, {
+    required String fallback,
+  }) {
+    try {
+      final responseText = utf8.decode(response.bodyBytes);
+      final data = jsonDecode(responseText);
+
+      if (data is Map<String, dynamic>) {
+        final detail = data['detail'];
+
+        if (detail is String && detail.isNotEmpty) {
+          return detail;
+        }
+
+        if (detail is List && detail.isNotEmpty) {
+          return detail.map((e) => e.toString()).join(', ');
+        }
+
+        final message = data['message'];
+        if (message is String && message.isNotEmpty) {
+          return message;
+        }
+      }
+    } catch (_) {}
+
+    if (response.statusCode >= 500) {
+      return 'Ошибка сервера. Попробуй позже';
+    }
+
+    return fallback;
   }
 }

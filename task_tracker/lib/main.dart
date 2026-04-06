@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/auth/auth_storage.dart';
+import 'package:task_tracker/core/api/user_api.dart';
 import 'package:task_tracker/features/auth/login_screen.dart';
 import 'package:task_tracker/features/profile/profile_screen.dart';
 import 'package:task_tracker/features/tasks/models/task.dart';
@@ -13,6 +15,30 @@ import 'package:task_tracker/features/add_task/add_task_screen.dart';
 // Глобальный бокс
 late Box<Task> tasksBox;
 
+// Глобальный navigator для редиректа на логин при 401
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+class AppSession {
+  static bool _isRedirecting = false;
+
+  static Future<void> handleUnauthorized() async {
+    if (_isRedirecting) return;
+
+    _isRedirecting = true;
+    await AuthStorage.clear();
+
+    final context = appNavigatorKey.currentContext;
+    if (context != null) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        (route) => false,
+      );
+    }
+
+    _isRedirecting = false;
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -21,8 +47,6 @@ void main() async {
   tasksBox = await Hive.openBox<Task>('tasks');
 
   await initializeDateFormatting('ru_RU', null);
-
-  // await tasksBox.clear();
 
   runApp(const MyApp());
 }
@@ -33,6 +57,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: appNavigatorKey,
       title: 'Questify',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -47,15 +72,48 @@ class MyApp extends StatelessWidget {
   }
 }
 
-class AppStartScreen extends StatelessWidget {
+class AppStartScreen extends StatefulWidget {
   const AppStartScreen({super.key});
+
+  @override
+  State<AppStartScreen> createState() => _AppStartScreenState();
+}
+
+class _AppStartScreenState extends State<AppStartScreen> {
+  late Future<bool> _startupFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _startupFuture = _checkAuth();
+  }
+
+  Future<bool> _checkAuth() async {
+    final hasToken = await AuthStorage.hasToken();
+
+    if (!hasToken) {
+      return false;
+    }
+
+    try {
+      await UserApi.getMe();
+      return true;
+    } on UnauthorizedException {
+      await AuthStorage.clear();
+      return false;
+    } catch (_) {
+      // Если сервер временно недоступен, не разлогиниваем насильно.
+      // Оставляем вход по сохраненной сессии.
+      return true;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<bool>(
-      future: AuthStorage.hasToken(),
+      future: _startupFuture,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState != ConnectionState.done) {
           return const Scaffold(
             body: Center(
               child: CircularProgressIndicator(),
