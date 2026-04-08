@@ -17,3 +17,16 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
 
     tasks = relationship('Task', back_populates='user', cascade='all, delete-orphan')
+
+    sent_friendships = relationship(
+        'Friendship',
+        foreign_keys='Friendship.user_id',
+        back_populates='user',
+        cascade='all, delete-orphan',
+    )
+    received_friendships = relationship(
+        'Friendship',
+        foreign_keys='Friendship.friend_id',
+        back_populates='friend',
+        cascade='all, delete-orphan',
+    )

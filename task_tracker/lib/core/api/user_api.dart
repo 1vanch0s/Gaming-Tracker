@@ -7,7 +7,7 @@ import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/auth/auth_storage.dart';
 
 class UserApi {
-  static const String _baseUrl = 'http://10.0.2.2:8000/api/v1';
+  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
   static const Duration _timeout = Duration(seconds: 10);
 
   static Future<Map<String, String>> _headers() async {

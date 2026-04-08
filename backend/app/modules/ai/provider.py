@@ -15,6 +15,125 @@ from app.schemas.ai import (
 )
 
 
+def _normalize_difficulty(value: object) -> int:
+    if isinstance(value, int):
+        if value <= 1:
+            return 1
+        if value == 2:
+            return 2
+        return 3
+
+    raw = str(value or '').strip().lower()
+
+    if not raw:
+        return 2
+
+    if raw in {'1', 'easy', 'low', 'легко'}:
+        return 1
+    if raw in {'2', 'medium', 'normal', 'middle', 'средне'}:
+        return 2
+    if raw in {'3', 'hard', 'high', 'сложно'}:
+        return 3
+
+    if 'easy' in raw or 'легк' in raw or 'simple' in raw:
+        return 1
+    if 'medium' in raw or 'normal' in raw or 'middle' in raw or 'сред' in raw:
+        return 2
+    if 'hard' in raw or 'слож' in raw or 'difficult' in raw:
+        return 3
+
+    parsed = None
+    try:
+        parsed = int(raw)
+    except Exception:
+        parsed = None
+
+    if parsed is not None:
+        if parsed <= 1:
+            return 1
+        if parsed == 2:
+            return 2
+        return 3
+
+    return 2
+
+
+def _xp_by_difficulty(difficulty: int) -> int:
+    if difficulty == 1:
+        return 20
+    if difficulty == 3:
+        return 70
+    return 40
+
+
+def _normalize_xp(value: object, difficulty: int) -> int:
+    if isinstance(value, int) and value > 0:
+        if value in {20, 40, 70}:
+            return value
+
+    raw = str(value or '').strip()
+    digits = ''.join(ch for ch in raw if ch.isdigit())
+
+    if digits:
+      try:
+          parsed = int(digits)
+          if parsed in {20, 40, 70}:
+              return parsed
+      except Exception:
+          pass
+
+    return _xp_by_difficulty(difficulty)
+
+
+def _build_reason(text: str, difficulty: int) -> str:
+    if difficulty == 1:
+        return 'Задача небольшая и её можно сделать за короткий промежуток времени.'
+    if difficulty == 3:
+        return 'Задача требует больше шагов, времени или концентрации, поэтому сложность выше.'
+    return 'Задача средней сложности: нужен понятный план и немного времени на выполнение.'
+
+
+def _guess_mock_difficulty(text: str) -> int:
+    normalized = text.strip().lower()
+
+    hard_markers = [
+        'backend',
+        'frontend',
+        'api',
+        'база данных',
+        'postgres',
+        'jwt',
+        'рефактор',
+        'архитект',
+        'интеграц',
+        'авторизац',
+        'анимац',
+    ]
+    easy_markers = [
+        'позвонить',
+        'написать',
+        'купить',
+        'прочитать',
+        'сходить',
+        'проверить',
+        'ответить',
+    ]
+
+    if any(marker in normalized for marker in hard_markers):
+        return 3
+
+    if any(marker in normalized for marker in easy_markers):
+        return 1
+
+    if len(normalized) > 120:
+        return 3
+
+    if len(normalized) < 35:
+        return 1
+
+    return 2
+
+
 class AIProvider(ABC):
     @abstractmethod
     async def suggest_task(self, payload: TaskSuggestionRequest) -> TaskSuggestionResponse:
@@ -40,6 +159,8 @@ class MockAIProvider(AIProvider):
 
     async def expand_task(self, payload: ExpandTaskRequest) -> ExpandTaskResponse:
         text = payload.text.strip()
+        difficulty = _guess_mock_difficulty(text)
+        xp = _xp_by_difficulty(difficulty)
 
         return ExpandTaskResponse(
             title=text[:80] if text else "Новая задача",
@@ -49,6 +170,9 @@ class MockAIProvider(AIProvider):
                 "Разбить задачу на маленькие шаги",
                 "Приступить к первому шагу",
             ],
+            difficulty=difficulty,
+            xp=xp,
+            reason=_build_reason(text, difficulty),
         )
 
 
@@ -94,8 +218,21 @@ class DeepSeekProvider(AIProvider):
             '{'
             '"title":"...",'
             '"description":"...",'
-            '"subtasks":["...", "..."]'
+            '"subtasks":["...", "..."],'
+            '"difficulty":1,'
+            '"xp":20,'
+            '"reason":"..."'
             '}\n\n'
+            "Правила:\n"
+            "- difficulty только 1, 2 или 3\n"
+            "- xp только 20, 40 или 70\n"
+            "- difficulty=1 -> xp=20\n"
+            "- difficulty=2 -> xp=40\n"
+            "- difficulty=3 -> xp=70\n"
+            "- title должен быть коротким и понятным\n"
+            "- description — 1-3 предложения\n"
+            "- subtasks — от 0 до 5 коротких шагов\n"
+            "- reason — короткое объяснение, почему выбрана такая сложность\n\n"
             f"Текст задачи: {payload.text}"
         )
 
@@ -105,16 +242,16 @@ class DeepSeekProvider(AIProvider):
                 "Отвечай строго JSON без пояснений. "
                 "Если во входном тексте есть русский язык — отвечай по-русски. "
                 "Иначе отвечай на языке пользователя. "
-                "title должен быть коротким и понятным. "
-                "description — 1-3 предложения. "
-                "subtasks — от 0 до 5 коротких шагов."
-),
+                "Всегда возвращай поля title, description, subtasks, difficulty, xp, reason. "
+                "difficulty может быть только 1, 2 или 3. "
+                "xp может быть только 20, 40 или 70."
+            ),
             user_prompt=prompt,
-            max_tokens=500,
+            max_tokens=700,
         )
 
         title = str(data.get('title', '')).strip() or payload.text.strip()[:80]
-        description = str(data.get('description', '')).strip()
+        description = str(data.get('description', '')).strip() or f"Задача: {payload.text.strip()}"
         subtasks_raw = data.get('subtasks', [])
 
         if not isinstance(subtasks_raw, list):
@@ -126,10 +263,17 @@ class DeepSeekProvider(AIProvider):
             if str(item).strip()
         ][:5]
 
+        difficulty = _normalize_difficulty(data.get('difficulty'))
+        xp = _normalize_xp(data.get('xp'), difficulty)
+        reason = str(data.get('reason', '')).strip() or _build_reason(payload.text, difficulty)
+
         return ExpandTaskResponse(
             title=title,
             description=description,
             subtasks=subtasks,
+            difficulty=difficulty,
+            xp=xp,
+            reason=reason,
         )
 
     async def _chat_json(

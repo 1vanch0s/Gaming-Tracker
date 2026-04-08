@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/auth/auth_storage.dart';
 import 'package:task_tracker/features/tasks/models/task.dart';
 
 class TaskApi {
-  static const String _baseUrl = 'http://10.0.2.2:8000/api/v1';
+  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
   static const Duration _timeout = Duration(seconds: 10);
 
   static Future<Map<String, String>> _headers() async {
@@ -54,7 +55,7 @@ class TaskApi {
   }
 
   static int _difficultyFromPriority(String? priority) {
-    switch (priority) {
+    switch ((priority ?? '').trim().toLowerCase()) {
       case 'low':
         return 1;
       case 'high':
@@ -65,21 +66,134 @@ class TaskApi {
     }
   }
 
+  static int _normalizeDifficulty(dynamic value) {
+    if (value is int) {
+      if (value <= 1) return 1;
+      if (value == 2) return 2;
+      return 3;
+    }
+
+    final raw = value?.toString().trim().toLowerCase() ?? '';
+
+    if (raw.isEmpty) return 2;
+
+    if (raw == '1' ||
+        raw == 'easy' ||
+        raw == 'low' ||
+        raw == 'легко' ||
+        raw.contains('easy') ||
+        raw.contains('low') ||
+        raw.contains('легк')) {
+      return 1;
+    }
+
+    if (raw == '2' ||
+        raw == 'medium' ||
+        raw == 'normal' ||
+        raw == 'средне' ||
+        raw.contains('medium') ||
+        raw.contains('normal') ||
+        raw.contains('сред')) {
+      return 2;
+    }
+
+    if (raw == '3' ||
+        raw == 'hard' ||
+        raw == 'high' ||
+        raw == 'сложно' ||
+        raw.contains('hard') ||
+        raw.contains('high') ||
+        raw.contains('слож')) {
+      return 3;
+    }
+
+    final parsed = int.tryParse(raw);
+    if (parsed != null) {
+      if (parsed <= 1) return 1;
+      if (parsed == 2) return 2;
+      return 3;
+    }
+
+    return 2;
+  }
+
+  static int xpByDifficulty(int difficulty) {
+    switch (difficulty) {
+      case 1:
+        return 20;
+      case 3:
+        return 70;
+      case 2:
+      default:
+        return 40;
+    }
+  }
+
+  static String difficultyLabel(int difficulty) {
+    switch (difficulty) {
+      case 1:
+        return 'Легко';
+      case 3:
+        return 'Сложно';
+      case 2:
+      default:
+        return 'Средне';
+    }
+  }
+
+  static DateTime? _parseApiDate(dynamic value) {
+    if (value == null) return null;
+
+    final raw = value.toString().trim();
+    if (raw.isEmpty) return null;
+
+    try {
+      final dateOnlyRegExp = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+      if (dateOnlyRegExp.hasMatch(raw)) {
+        final parts = raw.split('-');
+        return DateTime(
+          int.parse(parts[0]),
+          int.parse(parts[1]),
+          int.parse(parts[2]),
+        );
+      }
+
+      final parsed = DateTime.parse(raw);
+      final local = parsed.isUtc ? parsed.toLocal() : parsed;
+
+      return DateTime(local.year, local.month, local.day);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _serializeDueDate(DateTime? dueDate) {
+    if (dueDate == null) return null;
+
+    final normalized = DateTime(
+      dueDate.year,
+      dueDate.month,
+      dueDate.day,
+    );
+
+    return DateFormat('yyyy-MM-dd').format(normalized);
+  }
+
   static Task _taskFromApi(Map<String, dynamic> json) {
-    final status = json['status'] as String? ?? 'todo';
+    final status = (json['status'] as String? ?? 'todo').toLowerCase();
+
+    final difficulty = json.containsKey('difficulty')
+        ? _normalizeDifficulty(json['difficulty'])
+        : _difficultyFromPriority(json['priority'] as String?);
 
     return Task(
-      id: json['id'] as String?,
+      id: json['id']?.toString(),
       title: json['title'] as String? ?? '',
       description: json['description'] as String?,
-      difficulty: _difficultyFromPriority(json['priority'] as String?),
-      deadline: json['due_date'] != null
-          ? DateTime.parse(json['due_date'] as String).toLocal()
-          : null,
+      difficulty: difficulty,
+      deadline: _parseApiDate(json['due_date'] ?? json['deadline']),
       isCompleted: status == 'done',
-      createdAt: json['created_at'] != null
-          ? DateTime.parse(json['created_at'] as String).toLocal()
-          : null,
+      createdAt: _parseApiDate(json['created_at']),
     );
   }
 
@@ -103,7 +217,8 @@ class TaskApi {
     final responseText = utf8.decode(response.bodyBytes);
     final data = jsonDecode(responseText) as Map<String, dynamic>;
     final items = (data['items'] as List<dynamic>? ?? [])
-        .cast<Map<String, dynamic>>();
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
 
     return items.map(_taskFromApi).toList();
   }
@@ -121,7 +236,7 @@ class TaskApi {
       'description': description,
       'priority': _priorityFromDifficulty(difficulty),
       'status': 'todo',
-      'due_date': dueDate?.toUtc().toIso8601String(),
+      'due_date': _serializeDueDate(dueDate),
     };
 
     final response = await _authorizedRequest(

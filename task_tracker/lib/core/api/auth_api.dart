@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:task_tracker/core/auth/auth_storage.dart';
 
 class AuthApi {
-  static const String _baseUrl = 'http://10.0.2.2:8000/api/v1';
+  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
   static const Duration _timeout = Duration(seconds: 10);
 
   static Future<void> register({
