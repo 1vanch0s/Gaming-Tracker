@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'api_config.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -9,7 +10,7 @@ import 'package:task_tracker/core/auth/auth_storage.dart';
 import 'package:task_tracker/features/tasks/models/task.dart';
 
 class TaskApi {
-  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
+  static String get baseUrl => ApiConfig.baseUrl;
   static const Duration _timeout = Duration(seconds: 10);
 
   static Future<Map<String, String>> _headers() async {
@@ -198,7 +199,7 @@ class TaskApi {
   }
 
   static Future<List<Task>> getTasks() async {
-    final uri = Uri.parse('$_baseUrl/tasks');
+    final uri = Uri.parse('$baseUrl/tasks');
 
     final response = await _authorizedRequest(
       () async => http.get(
@@ -229,7 +230,7 @@ class TaskApi {
     required int difficulty,
     DateTime? dueDate,
   }) async {
-    final uri = Uri.parse('$_baseUrl/tasks');
+    final uri = Uri.parse('$baseUrl/tasks');
 
     final body = {
       'title': title,
@@ -264,7 +265,7 @@ class TaskApi {
     required String taskId,
     required bool isCompleted,
   }) async {
-    final uri = Uri.parse('$_baseUrl/tasks/$taskId');
+    final uri = Uri.parse('$baseUrl/tasks/$taskId');
 
     final body = {
       'status': isCompleted ? 'done' : 'in_progress',
@@ -292,7 +293,7 @@ class TaskApi {
   }
 
   static Future<void> deleteTask(String taskId) async {
-    final uri = Uri.parse('$_baseUrl/tasks/$taskId');
+    final uri = Uri.parse('$baseUrl/tasks/$taskId');
 
     final response = await _authorizedRequest(
       () async => http.delete(
@@ -310,7 +311,7 @@ class TaskApi {
   }
 
   static Future<Map<String, dynamic>> getSummary() async {
-    final uri = Uri.parse('$_baseUrl/tasks/summary');
+    final uri = Uri.parse('$baseUrl/tasks/summary');
 
     final response = await _authorizedRequest(
       () async => http.get(

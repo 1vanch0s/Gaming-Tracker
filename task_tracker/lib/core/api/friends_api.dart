@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'api_config.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -9,7 +10,7 @@ import '../auth/auth_storage.dart';
 import '../../features/friends/models/friend_model.dart';
 
 class FriendsApi {
-  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
+  static String get baseUrl => ApiConfig.baseUrl;
 
   static Future<Map<String, String>> _authorizedHeaders() async {
     final token = await AuthStorage.getToken();
@@ -48,7 +49,7 @@ class FriendsApi {
     try {
       final response = await http
           .get(
-            Uri.parse('$_baseUrl/friends'),
+            Uri.parse('$baseUrl/friends'),
             headers: await _authorizedHeaders(),
           )
           .timeout(const Duration(seconds: 15));
@@ -77,7 +78,7 @@ class FriendsApi {
     try {
       final response = await http
           .get(
-            Uri.parse('$_baseUrl/friends/leaderboard'),
+            Uri.parse('$baseUrl/friends/leaderboard'),
             headers: await _authorizedHeaders(),
           )
           .timeout(const Duration(seconds: 15));
@@ -106,7 +107,7 @@ class FriendsApi {
     try {
       final response = await http
           .get(
-            Uri.parse('$_baseUrl/friends/$friendId'),
+            Uri.parse('$baseUrl/friends/$friendId'),
             headers: await _authorizedHeaders(),
           )
           .timeout(const Duration(seconds: 15));
@@ -134,7 +135,7 @@ class FriendsApi {
     try {
       final response = await http
           .post(
-            Uri.parse('$_baseUrl/friends'),
+            Uri.parse('$baseUrl/friends'),
             headers: await _authorizedHeaders(),
             body: jsonEncode({
               'email': email.trim(),

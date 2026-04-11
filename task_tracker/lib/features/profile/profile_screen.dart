@@ -22,6 +22,9 @@ class _ProfileScreenState extends State<ProfileScreen>
   bool _isLoadingTasks = true;
   String _userName = 'User';
 
+  final Map<String, bool> _localCompleted = {};
+  final Set<String> _updatingTaskIds = {};
+
   static const double _bottomBarReserve = 112;
 
   late AnimationController _animationController;
@@ -33,12 +36,12 @@ class _ProfileScreenState extends State<ProfileScreen>
 
     _animationController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
+      duration: const Duration(milliseconds: 1050),
     );
 
     _progressAnimation = CurvedAnimation(
       parent: _animationController,
-      curve: Curves.easeInOutCubic,
+      curve: Curves.easeOutCubic,
     );
 
     _loadProfileData();
@@ -50,15 +53,46 @@ class _ProfileScreenState extends State<ProfileScreen>
     super.dispose();
   }
 
-  int get completedTasksCount => _tasks.where((t) => t.isCompleted).length;
+  bool _isTaskCompleted(Task task) {
+    if (task.id.isNotEmpty && _localCompleted.containsKey(task.id)) {
+      return _localCompleted[task.id]!;
+    }
+    return task.isCompleted;
+  }
 
-  int get activeTasksCount => _tasks.where((t) => !t.isCompleted).length;
+  bool _isTaskUpdating(String taskId) => _updatingTaskIds.contains(taskId);
+
+  int get completedTasksCount =>
+      _tasks.where((task) => _isTaskCompleted(task)).length;
+
+  int get activeTasksCount =>
+      _tasks.where((task) => !_isTaskCompleted(task)).length;
 
   int get todayTasksCount => _tasks.where((t) => t.isTodayTask).length;
 
+  List<Task> get _sortedTasks {
+  final indexed = _tasks.asMap().entries.toList();
+
+  indexed.sort((a, b) {
+    final aDone = _isTaskCompleted(a.value);
+    final bDone = _isTaskCompleted(b.value);
+
+    if (aDone == bDone) {
+      return a.key.compareTo(b.key);
+    }
+
+    return aDone ? 1 : -1;
+  });
+
+  return indexed.map((entry) => entry.value).toList(growable: false);
+}
+
   int get totalXp => _tasks
-      .where((t) => t.isCompleted)
-      .fold(0, (sum, task) => sum + TaskApi.xpByDifficulty(task.difficulty));
+      .where((task) => _isTaskCompleted(task))
+      .fold<int>(
+        0,
+        (sum, task) => sum + TaskApi.xpByDifficulty(task.difficulty),
+      );
 
   double get progress {
     return _tasks.isEmpty ? 0 : completedTasksCount / _tasks.length;
@@ -76,6 +110,44 @@ class _ProfileScreenState extends State<ProfileScreen>
   double _bottomContentPadding(BuildContext context) {
     final safeBottom = MediaQuery.of(context).viewPadding.bottom;
     return safeBottom + _bottomBarReserve;
+  }
+
+  Animation<double> _sectionFade(int index) {
+    final start = (0.06 * index).clamp(0.0, 0.7);
+    final end = (start + 0.28).clamp(0.0, 1.0);
+
+    return CurvedAnimation(
+      parent: _animationController,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+  }
+
+  Animation<Offset> _sectionSlide(int index) {
+    final start = (0.06 * index).clamp(0.0, 0.7);
+    final end = (start + 0.28).clamp(0.0, 1.0);
+
+    return Tween<Offset>(
+      begin: const Offset(0, 0.08),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _animationController,
+        curve: Interval(start, end, curve: Curves.easeOutCubic),
+      ),
+    );
+  }
+
+  Widget _animatedSection({
+    required int index,
+    required Widget child,
+  }) {
+    return FadeTransition(
+      opacity: _sectionFade(index),
+      child: SlideTransition(
+        position: _sectionSlide(index),
+        child: child,
+      ),
+    );
   }
 
   Future<void> _loadProfileData({bool showLoader = true}) async {
@@ -97,6 +169,8 @@ class _ProfileScreenState extends State<ProfileScreen>
             : 'User';
         _tasks = tasks;
         _isLoadingTasks = false;
+        _localCompleted.clear();
+        _updatingTaskIds.clear();
       });
 
       _animationController.forward(from: 0);
@@ -151,24 +225,35 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Future<void> _toggleTask(Task task) async {
-    if (task.id.isEmpty) return;
+    if (task.id.isEmpty || _isTaskUpdating(task.id)) return;
 
-    final wasCompleting = !task.isCompleted;
+    final previousValue = _isTaskCompleted(task);
+    final nextValue = !previousValue;
+    final wasCompleting = !previousValue;
     final xp = TaskApi.xpByDifficulty(task.difficulty);
+
+    setState(() {
+      if (nextValue == task.isCompleted) {
+        _localCompleted.remove(task.id);
+      } else {
+        _localCompleted[task.id] = nextValue;
+      }
+      _updatingTaskIds.add(task.id);
+    });
 
     try {
       await TaskApi.updateTaskStatus(
         taskId: task.id,
-        isCompleted: !task.isCompleted,
+        isCompleted: nextValue,
       );
 
-      await _loadProfileData(showLoader: false);
+      if (!mounted) return;
 
-      if (mounted) {
-        _animationController.forward(from: 0);
-      }
+      setState(() {
+        _updatingTaskIds.remove(task.id);
+      });
 
-      if (wasCompleting && mounted) {
+      if (wasCompleting) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
@@ -186,10 +271,43 @@ class _ProfileScreenState extends State<ProfileScreen>
           );
       }
     } on UnauthorizedException {
+      if (!mounted) return;
+
+      setState(() {
+        _updatingTaskIds.remove(task.id);
+        if (previousValue == task.isCompleted) {
+          _localCompleted.remove(task.id);
+        } else {
+          _localCompleted[task.id] = previousValue;
+        }
+      });
+
       await AppSession.handleUnauthorized();
     } on ApiException catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _updatingTaskIds.remove(task.id);
+        if (previousValue == task.isCompleted) {
+          _localCompleted.remove(task.id);
+        } else {
+          _localCompleted[task.id] = previousValue;
+        }
+      });
+
       _showError(e.message);
     } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _updatingTaskIds.remove(task.id);
+        if (previousValue == task.isCompleted) {
+          _localCompleted.remove(task.id);
+        } else {
+          _localCompleted[task.id] = previousValue;
+        }
+      });
+
       _showError('Не удалось обновить задачу');
     }
   }
@@ -198,12 +316,14 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (taskId.isEmpty) return;
 
     final previousTasks = List<Task>.from(_tasks);
+    final previousLocalCompleted = Map<String, bool>.from(_localCompleted);
+    final previousUpdatingIds = Set<String>.from(_updatingTaskIds);
 
     setState(() {
       _tasks = _tasks.where((task) => task.id != taskId).toList();
+      _localCompleted.remove(taskId);
+      _updatingTaskIds.remove(taskId);
     });
-
-    _animationController.forward(from: 0);
 
     try {
       await TaskApi.deleteTask(taskId);
@@ -211,6 +331,12 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (mounted) {
         setState(() {
           _tasks = previousTasks;
+          _localCompleted
+            ..clear()
+            ..addAll(previousLocalCompleted);
+          _updatingTaskIds
+            ..clear()
+            ..addAll(previousUpdatingIds);
         });
       }
       await AppSession.handleUnauthorized();
@@ -218,6 +344,12 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (mounted) {
         setState(() {
           _tasks = previousTasks;
+          _localCompleted
+            ..clear()
+            ..addAll(previousLocalCompleted);
+          _updatingTaskIds
+            ..clear()
+            ..addAll(previousUpdatingIds);
         });
       }
       _showError(e.message);
@@ -225,6 +357,12 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (mounted) {
         setState(() {
           _tasks = previousTasks;
+          _localCompleted
+            ..clear()
+            ..addAll(previousLocalCompleted);
+          _updatingTaskIds
+            ..clear()
+            ..addAll(previousUpdatingIds);
         });
       }
       _showError('Не удалось удалить задачу');
@@ -298,17 +436,35 @@ class _ProfileScreenState extends State<ProfileScreen>
                 _bottomContentPadding(context),
               ),
               children: [
-                _buildTopBar(),
+                _animatedSection(
+                  index: 0,
+                  child: _buildTopBar(),
+                ),
                 const SizedBox(height: 18),
-                _buildProfileHeroCard(),
+                _animatedSection(
+                  index: 1,
+                  child: _buildProfileHeroCard(),
+                ),
                 const SizedBox(height: 18),
-                _buildStatsRow(),
+                _animatedSection(
+                  index: 2,
+                  child: _buildStatsRow(),
+                ),
                 const SizedBox(height: 18),
-                _buildAiCompanionCard(),
+                _animatedSection(
+                  index: 3,
+                  child: _buildAiCompanionCard(),
+                ),
                 const SizedBox(height: 18),
-                _buildTasksCard(),
+                _animatedSection(
+                  index: 4,
+                  child: _buildTasksCard(),
+                ),
                 const SizedBox(height: 18),
-                _buildProgressCard(),
+                _animatedSection(
+                  index: 5,
+                  child: _buildProgressCard(),
+                ),
               ],
             ),
           ),
@@ -330,31 +486,35 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
           ),
         ),
-        Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A1C28),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: Colors.white.withOpacity(0.06),
-            ),
-          ),
-          child: PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
-            color: const Color(0xFF1A1C28),
-            onSelected: (value) async {
-              if (value == 'logout') {
-                await _logout();
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem<String>(
-                value: 'logout',
-                child: Text(
-                  'Выйти',
-                  style: TextStyle(color: Colors.white),
-                ),
+        AnimatedScale(
+          scale: 1,
+          duration: const Duration(milliseconds: 180),
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1C28),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.white.withOpacity(0.06),
               ),
-            ],
+            ),
+            child: PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert, color: Colors.white),
+              color: const Color(0xFF1A1C28),
+              onSelected: (value) async {
+                if (value == 'logout') {
+                  await _logout();
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem<String>(
+                  value: 'logout',
+                  child: Text(
+                    'Выйти',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -362,136 +522,148 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildProfileHeroCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFF6C5CE7),
-            Color(0xFF8E7CFF),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x336C5CE7),
-            blurRadius: 24,
-            offset: Offset(0, 10),
+    return AnimatedBuilder(
+      animation: _progressAnimation,
+      builder: (context, child) {
+        final glow = 18 + (10 * _progressAnimation.value);
+        final avatarScale = 0.92 + (0.08 * _progressAnimation.value);
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            gradient: const LinearGradient(
+              colors: [
+                Color(0xFF6C5CE7),
+                Color(0xFF8E7CFF),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0x336C5CE7),
+                blurRadius: glow,
+                offset: const Offset(0, 10),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.16),
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Center(
-                  child: Text(
-                    _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
-                    style: const TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
+              Row(
+                children: [
+                  Transform.scale(
+                    scale: avatarScale,
+                    child: Container(
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.16),
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Center(
+                        child: Text(
+                          _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
+                          style: const TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Привет, $_userName',
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          child: Text(
+                            'Привет, $_userName',
+                            key: ValueKey(_userName),
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Следи за прогрессом, закрывай задачи и повышай свой уровень.',
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 1.35,
+                            color: Color(0xFFEDEBFF),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Следи за прогрессом, закрывай задачи и повышай свой уровень.',
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.35,
-                        color: Color(0xFFEDEBFF),
-                      ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildHeroStatBox(
+                      title: 'Уровень',
+                      value: '$level',
                     ),
-                  ],
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildHeroStatBox(
+                      title: 'Всего XP',
+                      value: '$totalXp',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Прогресс уровня',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFFEDEBFF),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: _buildHeroStatBox(
-                  title: 'Уровень',
-                  value: '$level',
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildHeroStatBox(
-                  title: 'Всего XP',
-                  value: '$totalXp',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Прогресс уровня',
-            style: TextStyle(
-              fontSize: 13,
-              color: Color(0xFFEDEBFF),
-            ),
-          ),
-          const SizedBox(height: 8),
-          AnimatedBuilder(
-            animation: _progressAnimation,
-            builder: (context, child) {
-              final animatedValue = levelProgress * _progressAnimation.value;
-
-              return Column(
+              const SizedBox(height: 8),
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ClipRRect(
                     borderRadius: BorderRadius.circular(999),
                     child: LinearProgressIndicator(
-                      value: animatedValue.clamp(0, 1),
+                      value: (levelProgress * _progressAnimation.value).clamp(0, 1),
                       minHeight: 10,
                       backgroundColor: Colors.white.withOpacity(0.16),
                       valueColor: const AlwaysStoppedAnimation(Colors.white),
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    'XP текущего уровня: $currentLevelXp/100\nДо следующего уровня: $xpToNextLevel XP',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFFF4F1FF),
-                      height: 1.35,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: Text(
+                      'XP текущего уровня: $currentLevelXp/100\nДо следующего уровня: $xpToNextLevel XP',
+                      key: ValueKey('$currentLevelXp-$xpToNextLevel'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFFF4F1FF),
+                        height: 1.35,
+                      ),
                     ),
                   ),
                 ],
-              );
-            },
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -499,7 +671,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     required String title,
     required String value,
   }) {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
       padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
         color: Colors.white.withOpacity(0.14),
@@ -507,12 +681,16 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
       child: Column(
         children: [
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Text(
+              value,
+              key: ValueKey('$title-$value'),
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
             ),
           ),
           const SizedBox(height: 4),
@@ -567,7 +745,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     required String value,
     required Color accent,
   }) {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       decoration: BoxDecoration(
         color: const Color(0xFF1A1C28),
@@ -585,22 +765,36 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
       child: Column(
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: accent.withOpacity(0.14),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: accent, size: 22),
+          TweenAnimationBuilder<double>(
+            duration: const Duration(milliseconds: 320),
+            tween: Tween(begin: 0.92, end: 1),
+            curve: Curves.easeOutBack,
+            builder: (context, scale, child) {
+              return Transform.scale(
+                scale: scale,
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: accent.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon, color: accent, size: 22),
+                ),
+              );
+            },
           ),
           const SizedBox(height: 10),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Text(
+              value,
+              key: ValueKey('$title-$value'),
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
             ),
           ),
           const SizedBox(height: 4),
@@ -635,18 +829,28 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
       child: Row(
         children: [
-          Container(
-            width: 68,
-            height: 68,
-            decoration: BoxDecoration(
-              color: const Color(0xFF5CE1E6).withOpacity(0.12),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Icon(
-              Icons.smart_toy_outlined,
-              size: 34,
-              color: Color(0xFF5CE1E6),
-            ),
+          TweenAnimationBuilder<double>(
+            duration: const Duration(milliseconds: 500),
+            tween: Tween(begin: 0.94, end: 1),
+            curve: Curves.easeOutBack,
+            builder: (context, scale, child) {
+              return Transform.scale(
+                scale: scale,
+                child: Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF5CE1E6).withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Icon(
+                    Icons.smart_toy_outlined,
+                    size: 34,
+                    color: Color(0xFF5CE1E6),
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -716,8 +920,22 @@ class _ProfileScreenState extends State<ProfileScreen>
               ),
               TextButton.icon(
                 onPressed: _openAddTask,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFE7E1FF),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  backgroundColor: const Color(0xFF6C5CE7).withOpacity(0.16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('Добавить'),
+                label: const Text(
+                  'Добавить',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
@@ -766,196 +984,350 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ],
               ),
             )
-          else
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 260),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeOutCubic,
-              child: Column(
-                key: ValueKey(_tasks.length + completedTasksCount + totalXp),
-                children: _tasks.map(_taskItem).toList(),
-              ),
-            ),
+        else
+          Builder(
+            builder: (context) {
+              final visibleTasks = _sortedTasks;
+
+              return AnimatedSize(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                child: Column(
+                  key: ValueKey(
+                    visibleTasks
+                        .map((task) => '${task.id}_${_isTaskCompleted(task)}')
+                        .join('|'),
+                  ),
+                  children: visibleTasks.asMap().entries.map((entry) {
+                    return TweenAnimationBuilder<double>(
+                      key: ValueKey('task_${entry.value.id}_${_isTaskCompleted(entry.value)}'),
+                      duration: Duration(milliseconds: 180 + (entry.key * 35)),
+                      tween: Tween(begin: 0.96, end: 1),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, child) {
+                        return Opacity(
+                          opacity: value,
+                          child: Transform.translate(
+                            offset: Offset(0, 10 * (1 - value)),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: _taskItem(entry.value),
+                    );
+                  }).toList(),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );
   }
 
   Widget _taskItem(Task task) {
-    final isDone = task.isCompleted;
+    final isDone = _isTaskCompleted(task);
+    final isUpdating = _isTaskUpdating(task.id);
     final accent = _difficultyColor(task.difficulty);
     final xp = TaskApi.xpByDifficulty(task.difficulty);
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: isDone ? const Color(0xFF141825) : const Color(0xFF11121A),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDone
-              ? accent.withOpacity(0.20)
-              : Colors.white.withOpacity(0.04),
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 180),
+      opacity: isUpdating ? 0.88 : 1,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(
+            colors: isDone
+                ? [
+                    const Color(0xFF161A27),
+                    const Color(0xFF111521),
+                  ]
+                : [
+                    const Color(0xFF151926),
+                    const Color(0xFF10131D),
+                  ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          border: Border.all(
+            color: isDone
+                ? accent.withOpacity(0.22)
+                : Colors.white.withOpacity(0.05),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: isDone
+                  ? accent.withOpacity(0.08)
+                  : Colors.black.withOpacity(0.18),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () => _toggleTask(task),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                width: 5,
-                height: 68,
-                decoration: BoxDecoration(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                color: accent.withOpacity(isDone ? 0.22 : 0.14),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: accent.withOpacity(0.18),
+                ),
+              ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: Icon(
+                  isDone ? Icons.check_rounded : Icons.crop_square_rounded,
+                  key: ValueKey('${task.id}_$isDone'),
                   color: accent,
-                  borderRadius: BorderRadius.circular(20),
+                  size: 24,
                 ),
               ),
-              const SizedBox(width: 14),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: accent.withOpacity(isDone ? 0.22 : 0.14),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: Icon(
-                    isDone
-                        ? Icons.check_circle_rounded
-                        : Icons.task_alt_rounded,
-                    key: ValueKey('${task.id}_$isDone'),
-                    color: accent,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: isDone ? Colors.white70 : Colors.white,
-                        decoration: isDone ? TextDecoration.lineThrough : null,
-                        decorationColor: Colors.white54,
-                      ),
-                      child: Text(task.title),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 180),
                           curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: accent.withOpacity(0.14),
-                            borderRadius: BorderRadius.circular(999),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: isDone ? Colors.white70 : Colors.white,
+                            decoration:
+                                isDone ? TextDecoration.lineThrough : null,
+                            decorationColor: Colors.white54,
                           ),
                           child: Text(
-                            _difficultyLabel(task.difficulty),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: accent,
-                            ),
+                            task.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF6C5CE7).withOpacity(
-                              isDone ? 0.22 : 0.14,
-                            ),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            isDone ? 'Получено: +$xp XP' : 'Награда: +$xp XP',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFFE7E1FF),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (task.description != null &&
-                        task.description!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        task.description!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          height: 1.35,
-                          color: Colors.grey.shade400,
                         ),
                       ),
                     ],
-                    const SizedBox(height: 10),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: Text(
-                        isDone
-                            ? 'Нажми, чтобы вернуть в активные'
-                            : 'Нажми, чтобы отметить выполненной',
-                        key: ValueKey('task_hint_${task.id}_$isDone'),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDone
-                              ? const Color(0xFF00C896)
-                              : Colors.white60,
-                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: Text(
+                      isDone ? 'Выполнено • +$xp XP' : 'В процессе',
+                      key: ValueKey('status_${task.id}_$isDone'),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: isDone ? accent : Colors.white60,
+                      ),
+                    ),
+                  ),
+                  if (task.description != null &&
+                      task.description!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      task.description!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.35,
+                        color: Colors.grey.shade400,
                       ),
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                children: [
-                  Checkbox(
-                    value: isDone,
-                    activeColor: const Color(0xFF6C5CE7),
-                    onChanged: (_) => _toggleTask(task),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withOpacity(0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _difficultyLabel(task.difficulty),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                      if (task.isTodayTask)
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF5CE1E6).withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            'Сегодня',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF9BF6FA),
+                            ),
+                          ),
+                        ),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF6C5CE7).withOpacity(
+                            isDone ? 0.22 : 0.14,
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          isDone ? 'Получено: +$xp XP' : 'Награда: +$xp XP',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFE7E1FF),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    onPressed: () => _deleteTask(task.id),
-                    icon: const Icon(
-                      Icons.delete_outline_rounded,
-                      color: Colors.redAccent,
+                  const SizedBox(height: 10),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: Text(
+                      isDone
+                          ? 'Нажми справа, чтобы вернуть в активные'
+                          : 'Нажми справа, чтобы отметить выполненной',
+                      key: ValueKey('task_hint_${task.id}_$isDone'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDone
+                            ? const Color(0xFF00C896)
+                            : Colors.white60,
+                      ),
                     ),
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              children: [
+                _TapScale(
+                  onTap: isUpdating ? null : () => _toggleTask(task),
+                  borderRadius: BorderRadius.circular(18),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(18),
+                      gradient: LinearGradient(
+                        colors: isDone
+                            ? [
+                                const Color(0xFF00C896).withOpacity(0.26),
+                                const Color(0xFF00C896).withOpacity(0.14),
+                              ]
+                            : [
+                                const Color(0xFF6C5CE7).withOpacity(0.28),
+                                accent.withOpacity(0.16),
+                              ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      border: Border.all(
+                        color: isDone
+                            ? const Color(0xFF00C896).withOpacity(0.36)
+                            : accent.withOpacity(0.26),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (isDone
+                                  ? const Color(0xFF00C896)
+                                  : accent)
+                              .withOpacity(0.12),
+                          blurRadius: 16,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: isUpdating
+                            ? SizedBox(
+                                key: ValueKey('loader_${task.id}'),
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    isDone ? const Color(0xFF00C896) : accent,
+                                  ),
+                                ),
+                              )
+                            : Icon(
+                                isDone ? Icons.check_rounded : Icons.crop_square_rounded,
+                                key: ValueKey('action_${task.id}_$isDone'),
+                                color: isDone ? const Color(0xFF00C896) : accent,
+                                size: 26,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _TapScale(
+                  onTap: () => _deleteTask(task.id),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Colors.redAccent.withOpacity(0.14),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.delete_outline_rounded,
+                      color: Colors.redAccent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -990,12 +1362,16 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            'Ты закрыл $completedTasksCount из ${_tasks.length} задач и заработал $totalXp XP.',
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.35,
-              color: Colors.grey.shade400,
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Text(
+              'Ты закрыл $completedTasksCount из ${_tasks.length} задач и заработал $totalXp XP.',
+              key: ValueKey('${_tasks.length}_${completedTasksCount}_${totalXp}'),
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.35,
+                color: Colors.grey.shade400,
+              ),
             ),
           ),
           const SizedBox(height: 20),
@@ -1009,11 +1385,13 @@ class _ProfileScreenState extends State<ProfileScreen>
                   AnimatedBuilder(
                     animation: _progressAnimation,
                     builder: (context, child) {
+                      final value = progress * _progressAnimation.value;
+
                       return SizedBox(
                         width: 122,
                         height: 122,
                         child: CircularProgressIndicator(
-                          value: progress * _progressAnimation.value,
+                          value: value,
                           strokeWidth: 10,
                           backgroundColor: Colors.white.withOpacity(0.08),
                           valueColor: const AlwaysStoppedAnimation(
@@ -1023,13 +1401,21 @@ class _ProfileScreenState extends State<ProfileScreen>
                       );
                     },
                   ),
-                  Text(
-                    '${(progress * 100).round()}%',
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
+                  AnimatedBuilder(
+                    animation: _progressAnimation,
+                    builder: (context, child) {
+                      final percent =
+                          ((progress * _progressAnimation.value) * 100).round();
+
+                      return Text(
+                        '$percent%',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1040,6 +1426,10 @@ class _ProfileScreenState extends State<ProfileScreen>
           _statusItem(
             'Выполненные: $completedTasksCount',
             const Color(0xFF5CE1E6),
+          ),
+          _statusItem(
+            'Сегодняшние: $todayTasksCount',
+            const Color(0xFF6C5CE7),
           ),
           _statusItem(
             'До следующего уровня: $xpToNextLevel XP',
@@ -1056,14 +1446,24 @@ class _ProfileScreenState extends State<ProfileScreen>
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 10,
-            height: 10,
-            margin: const EdgeInsets.only(top: 4),
-            decoration: BoxDecoration(
-              color: dotColor,
-              shape: BoxShape.circle,
-            ),
+          TweenAnimationBuilder<double>(
+            duration: const Duration(milliseconds: 280),
+            tween: Tween(begin: 0.8, end: 1),
+            curve: Curves.easeOutBack,
+            builder: (context, scale, child) {
+              return Transform.scale(
+                scale: scale,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  margin: const EdgeInsets.only(top: 4),
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1076,6 +1476,55 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TapScale extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final BorderRadius borderRadius;
+
+  const _TapScale({
+    required this.child,
+    required this.onTap,
+    required this.borderRadius,
+  });
+
+  @override
+  State<_TapScale> createState() => _TapScaleState();
+}
+
+class _TapScaleState extends State<_TapScale> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+
+    return AnimatedScale(
+      scale: enabled && _pressed ? 0.97 : 1,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: widget.borderRadius,
+          splashColor: enabled ? Colors.white.withOpacity(0.03) : Colors.transparent,
+          highlightColor:
+              enabled ? Colors.white.withOpacity(0.02) : Colors.transparent,
+          onHighlightChanged: enabled
+              ? (value) {
+                  if (!mounted) return;
+                  setState(() {
+                    _pressed = value;
+                  });
+                }
+              : null,
+          child: widget.child,
+        ),
       ),
     );
   }

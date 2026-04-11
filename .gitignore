@@ -1,0 +1,73 @@
+# =========================
+# OS / Editors
+# =========================
+.DS_Store
+Thumbs.db
+
+.idea/
+.vscode/
+
+# =========================
+# Env files
+# =========================
+.env
+.env.local
+.env.*.local
+
+# =========================
+# Python / FastAPI
+# =========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.python-version
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+venv/
+.venv/
+env/
+
+*.log
+
+# =========================
+# PostgreSQL / local volumes
+# =========================
+postgres_data/
+*.sqlite3
+
+# =========================
+# Flutter / Dart
+# =========================
+.dart_tool/
+.packages
+.pub/
+build/
+
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+
+# Android
+**/android/.gradle/
+**/android/local.properties
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+
+# iOS
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+
+# =========================
+# Misc
+# =========================
+*.tmp
+*.swp

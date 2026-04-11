@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/api/challenges_api.dart';
@@ -5,7 +7,8 @@ import 'package:task_tracker/core/api/friends_api.dart';
 import 'package:task_tracker/features/friends/models/challenge_model.dart';
 import 'package:task_tracker/features/friends/models/friend_model.dart';
 import 'package:task_tracker/main.dart';
-import 'dart:ui' as ui;
+
+double _unitClamp(num value) => value.clamp(0.0, 1.0).toDouble();
 
 class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key});
@@ -21,7 +24,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   static const Duration _animDuration = Duration(milliseconds: 220);
   static const double _bottomBarReserve = 112;
-  static const double _fabLift = 104;
+  static const double _fabLift = 132;
 
   @override
   void initState() {
@@ -340,10 +343,26 @@ class _FriendsScreenState extends State<FriendsScreen> {
         ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      floatingActionButton: Padding(
-        padding: EdgeInsets.only(bottom: _fabBottomPadding(context)),
-        child: _GlassAddFriendButton(
-          onTap: _openAddFriendSheet,
+      floatingActionButton: TweenAnimationBuilder<double>(
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutBack,
+        tween: Tween<double>(begin: 0, end: 1),
+        builder: (context, value, child) {
+          final safeOpacity = _unitClamp(value);
+
+          return Transform.translate(
+            offset: Offset(0, 30 * (1 - value)),
+            child: Opacity(
+              opacity: safeOpacity,
+              child: child,
+            ),
+          );
+        },
+        child: Padding(
+          padding: EdgeInsets.only(bottom: _fabBottomPadding(context)),
+          child: _GlassAddFriendButton(
+            onTap: _openAddFriendSheet,
+          ),
         ),
       ),
       body: Container(
@@ -370,110 +389,131 @@ class _FriendsScreenState extends State<FriendsScreen> {
                     key: ValueKey('loading'),
                     child: CircularProgressIndicator(),
                   )
-                : RefreshIndicator(
+                : TweenAnimationBuilder<double>(
                     key: const ValueKey('content'),
-                    onRefresh: _loadData,
-                    child: ListView(
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        8,
-                        16,
-                        _bottomContentPadding(context),
-                      ),
-                      children: [
-                        _buildHeaderCard(
-                          friendsCount: sortedFriends.length,
-                          challengesCount: _challenges.length,
+                    duration: const Duration(milliseconds: 350),
+                    curve: Curves.easeOutCubic,
+                    tween: Tween<double>(begin: 0, end: 1),
+                    builder: (context, value, child) {
+                      final safeOpacity = _unitClamp(value);
+
+                      return Opacity(
+                        opacity: safeOpacity,
+                        child: Transform.translate(
+                          offset: Offset(0, 20 * (1 - value)),
+                          child: child,
                         ),
-                        const SizedBox(height: 24),
-                        const Text(
-                          'Лидерборд недели',
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                      );
+                    },
+                    child: RefreshIndicator(
+                      onRefresh: _loadData,
+                      child: ListView(
+                        physics: const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
+                        ),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          8,
+                          16,
+                          _bottomContentPadding(context),
+                        ),
+                        children: [
+                          _buildHeaderCard(
+                            friendsCount: sortedFriends.length,
+                            challengesCount: _challenges.length,
                           ),
-                        ),
-                        const SizedBox(height: 14),
-                        if (leaders.isEmpty)
-                          _buildEmptyFriendsCard()
-                        else
+                          const SizedBox(height: 24),
+                          const Text(
+                            'Лидерборд недели',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          if (leaders.isEmpty)
+                            _buildEmptyFriendsCard()
+                          else
+                            Row(
+                              children: List.generate(leaders.length, (index) {
+                                final friend = leaders[index];
+                                final place = index + 1;
+
+                                return Expanded(
+                                  child: Padding(
+                                    padding: EdgeInsets.only(
+                                      right:
+                                          index == leaders.length - 1 ? 0 : 10,
+                                    ),
+                                    child: _TapScale(
+                                      onTap: () =>
+                                          _openFriendProfile(friend, place),
+                                      borderRadius: BorderRadius.circular(22),
+                                      child: _buildTopLeaderCard(friend, place),
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          const SizedBox(height: 24),
                           Row(
-                            children: List.generate(leaders.length, (index) {
-                              final friend = leaders[index];
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'Соревнования',
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _openChallenges,
+                                child: const Text('Открыть все'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (_challenges.isEmpty)
+                            _buildEmptyChallengesCard()
+                          else
+                            ..._challenges.map(
+                              (challenge) => Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: _TapScale(
+                                  onTap: _openChallenges,
+                                  borderRadius: BorderRadius.circular(22),
+                                  child: _buildChallengeCard(challenge),
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Все друзья',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          if (sortedFriends.isEmpty)
+                            _buildEmptyFriendsCard()
+                          else
+                            ...List.generate(sortedFriends.length, (index) {
+                              final friend = sortedFriends[index];
                               final place = index + 1;
 
-                              return Expanded(
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    right: index == leaders.length - 1 ? 0 : 10,
-                                  ),
-                                  child: GestureDetector(
-                                    onTap: () => _openFriendProfile(friend, place),
-                                    child: _buildTopLeaderCard(friend, place),
-                                  ),
-                                ),
+                              return _TapScale(
+                                onTap: () => _openFriendProfile(friend, place),
+                                borderRadius: BorderRadius.circular(22),
+                                child: _buildFriendCard(friend, place),
                               );
                             }),
-                          ),
-                        const SizedBox(height: 24),
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                'Соревнования',
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _openChallenges,
-                              child: const Text('Открыть все'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        if (_challenges.isEmpty)
-                          _buildEmptyChallengesCard()
-                        else
-                          ..._challenges.map(
-                            (challenge) => Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: GestureDetector(
-                                onTap: _openChallenges,
-                                child: _buildChallengeCard(challenge),
-                              ),
-                            ),
-                          ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Все друзья',
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        if (sortedFriends.isEmpty)
-                          _buildEmptyFriendsCard()
-                        else
-                          ...List.generate(sortedFriends.length, (index) {
-                            final friend = sortedFriends[index];
-                            final place = index + 1;
-
-                            return GestureDetector(
-                              onTap: () => _openFriendProfile(friend, place),
-                              child: _buildFriendCard(friend, place),
-                            );
-                          }),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
           ),
@@ -763,6 +803,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
   Widget _buildChallengeCard(ChallengeModel challenge) {
     final accent = _getChallengeAccent(challenge.kind);
     final icon = _getChallengeIcon(challenge.kind);
+    final safeProgress = _unitClamp(challenge.progress);
 
     return Container(
       width: double.infinity,
@@ -821,12 +862,12 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0, end: challenge.progress),
+                    tween: Tween<double>(begin: 0, end: safeProgress),
                     duration: const Duration(milliseconds: 450),
                     curve: Curves.easeOutCubic,
                     builder: (context, value, child) {
                       return LinearProgressIndicator(
-                        value: value,
+                        value: _unitClamp(value),
                         minHeight: 7,
                         backgroundColor: Colors.white.withOpacity(0.08),
                         valueColor: AlwaysStoppedAnimation(accent),
@@ -1111,10 +1152,11 @@ class _FriendProfileScreen extends StatelessWidget {
               title: 'Текущий прогресс',
               child: Column(
                 children: [
-                  if (friend.email != null && friend.email!.trim().isNotEmpty) ...[
-                    _buildInfoRow('Email', friend.email!),
-                    const SizedBox(height: 12),
-                  ],
+                  if (friend.email != null && friend.email!.trim().isNotEmpty)
+                    ...[
+                      _buildInfoRow('Email', friend.email!),
+                      const SizedBox(height: 12),
+                    ],
                   _buildInfoRow('Серия активности', '${friend.streakDays} дней'),
                   const SizedBox(height: 12),
                   _buildInfoRow(
@@ -1324,58 +1366,62 @@ class _ChallengesScreen extends StatelessWidget {
               )
             else
               ...challenges.map(
-                (challenge) => Container(
-                  margin: const EdgeInsets.only(bottom: 14),
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1A1C28),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: Colors.white.withOpacity(0.06),
+                (challenge) {
+                  final safeProgress = _unitClamp(challenge.progress);
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1A1C28),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: Colors.white.withOpacity(0.06),
+                      ),
                     ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        challenge.title,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        challenge.subtitle,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey.shade400,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          value: challenge.progress,
-                          minHeight: 8,
-                          backgroundColor: Colors.white.withOpacity(0.08),
-                          valueColor: AlwaysStoppedAnimation(
-                            _getChallengeAccent(challenge.kind),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          challenge.title,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '${challenge.status} • Участников: ${challenge.participants}',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Colors.white70,
+                        const SizedBox(height: 6),
+                        Text(
+                          challenge.subtitle,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.grey.shade400,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
+                        const SizedBox(height: 14),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: safeProgress,
+                            minHeight: 8,
+                            backgroundColor: Colors.white.withOpacity(0.08),
+                            valueColor: AlwaysStoppedAnimation(
+                              _getChallengeAccent(challenge.kind),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '${challenge.status} • Участников: ${challenge.participants}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
             const SizedBox(height: 8),
             const Text(
@@ -1560,6 +1606,52 @@ class _ProfileStatBox extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TapScale extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+  final BorderRadius? borderRadius;
+
+  const _TapScale({
+    required this.child,
+    required this.onTap,
+    this.borderRadius,
+  });
+
+  @override
+  State<_TapScale> createState() => _TapScaleState();
+}
+
+class _TapScaleState extends State<_TapScale> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = widget.borderRadius ?? BorderRadius.circular(20);
+
+    return AnimatedScale(
+      scale: _pressed ? 0.975 : 1,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: radius,
+          splashColor: Colors.white.withOpacity(0.04),
+          highlightColor: Colors.white.withOpacity(0.02),
+          onHighlightChanged: (value) {
+            if (!mounted) return;
+            setState(() {
+              _pressed = value;
+            });
+          },
+          child: widget.child,
+        ),
       ),
     );
   }

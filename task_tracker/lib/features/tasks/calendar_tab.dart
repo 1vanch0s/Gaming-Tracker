@@ -21,14 +21,16 @@ class _CalendarTabState extends State<CalendarTab> {
   List<Task> _tasksForSelectedDay = [];
   bool _isLoading = true;
 
+  final Set<String> _updatingTaskIds = <String>{};
+
   @override
   void initState() {
     super.initState();
     _loadTasks();
   }
 
-  Future<void> _loadTasks() async {
-    if (mounted) {
+  Future<void> _loadTasks({bool animateLoader = true}) async {
+    if (mounted && animateLoader) {
       setState(() {
         _isLoading = true;
       });
@@ -114,19 +116,37 @@ class _CalendarTabState extends State<CalendarTab> {
   }
 
   Future<void> _toggleTask(Task task, bool value) async {
+    if (task.id == null || task.id!.isEmpty) {
+      _showError('Не найден id задачи');
+      return;
+    }
+
+    final taskId = task.id!;
+    if (_updatingTaskIds.contains(taskId)) return;
+
+    setState(() {
+      _updatingTaskIds.add(taskId);
+    });
+
     try {
       await TaskApi.updateTaskStatus(
-        taskId: task.id,
+        taskId: taskId,
         isCompleted: value,
       );
 
-      await _loadTasks();
+      await _loadTasks(animateLoader: false);
     } on UnauthorizedException {
       await AppSession.handleUnauthorized();
     } on ApiException catch (e) {
       _showError(e.message);
     } catch (_) {
       _showError('Не удалось обновить задачу');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _updatingTaskIds.remove(taskId);
+        });
+      }
     }
   }
 
@@ -166,13 +186,44 @@ class _CalendarTabState extends State<CalendarTab> {
     return DateFormat('dd MMMM yyyy', 'ru').format(_selectedDay);
   }
 
+  String _formatDeadlineTime(DateTime? deadline) {
+    if (deadline == null) return '';
+
+    final local = deadline.isUtc ? deadline.toLocal() : deadline;
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
+  }
+
   static DateTime _dateOnly(DateTime date) {
     final local = date.isUtc ? date.toLocal() : date;
     return DateTime(local.year, local.month, local.day);
   }
 
+  Widget _buildAnimatedBody({required Widget child, Key? key}) {
+    return TweenAnimationBuilder<double>(
+      key: key,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      tween: Tween<double>(begin: 0, end: 1),
+      builder: (context, value, widget) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 16 * (1 - value)),
+            child: widget,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final selectedCompletedCount =
+        _tasksForSelectedDay.where((task) => task.isCompleted).length;
+
     return Scaffold(
       backgroundColor: const Color(0xFF11121A),
       appBar: AppBar(
@@ -203,34 +254,63 @@ class _CalendarTabState extends State<CalendarTab> {
           ),
         ),
         child: _isLoading
-            ? const Center(
-                child: CircularProgressIndicator(),
+            ? _buildAnimatedBody(
+                key: const ValueKey('loading'),
+                child: const Center(
+                  child: CircularProgressIndicator(),
+                ),
               )
-            : RefreshIndicator(
-                onRefresh: _loadTasks,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  children: [
-                    _buildHeaderCard(),
-                    const SizedBox(height: 20),
-                    _buildCalendarCard(),
-                    const SizedBox(height: 20),
-                    _buildSelectedDayTitle(),
-                    const SizedBox(height: 12),
-                    if (_tasksForSelectedDay.isEmpty)
-                      _buildEmptyState()
-                    else
-                      ..._tasksForSelectedDay.map(_buildTaskCard),
-                  ],
+            : _buildAnimatedBody(
+                key: ValueKey(
+                  'calendar_${_selectedDay.toIso8601String()}_${_tasksForSelectedDay.length}',
+                ),
+                child: RefreshIndicator(
+                  onRefresh: _loadTasks,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                    children: [
+                      _buildHeaderCard(
+                        selectedCompletedCount: selectedCompletedCount,
+                      ),
+                      const SizedBox(height: 20),
+                      _buildCalendarCard(),
+                      const SizedBox(height: 20),
+                      _buildSelectedDayTitle(),
+                      const SizedBox(height: 12),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeOutCubic,
+                        child: _tasksForSelectedDay.isEmpty
+                            ? _buildEmptyState(
+                                key: ValueKey(
+                                  'empty_${_selectedDay.toIso8601String()}',
+                                ),
+                              )
+                            : Column(
+                                key: ValueKey(
+                                  'tasks_${_selectedDay.toIso8601String()}_${_tasksForSelectedDay.length}',
+                                ),
+                                children:
+                                    _tasksForSelectedDay.map(_buildTaskCard).toList(),
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
       ),
     );
   }
 
-  Widget _buildHeaderCard() {
+  Widget _buildHeaderCard({
+    required int selectedCompletedCount,
+  }) {
     final selectedTasksCount = _tasksForSelectedDay.length;
+    final progress = selectedTasksCount == 0
+        ? 0.0
+        : (selectedCompletedCount / selectedTasksCount).clamp(0.0, 1.0);
 
     return Container(
       width: double.infinity,
@@ -300,6 +380,23 @@ class _CalendarTabState extends State<CalendarTab> {
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: progress),
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) {
+                return LinearProgressIndicator(
+                  value: value,
+                  minHeight: 8,
+                  backgroundColor: Colors.white.withOpacity(0.16),
+                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -339,7 +436,8 @@ class _CalendarTabState extends State<CalendarTab> {
   }
 
   Widget _buildCalendarCard() {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: const Color(0xFF1A1C28),
@@ -460,7 +558,8 @@ class _CalendarTabState extends State<CalendarTab> {
     Color? backgroundColor,
     bool isBold = false,
   }) {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
       margin: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: backgroundColor,
@@ -500,8 +599,9 @@ class _CalendarTabState extends State<CalendarTab> {
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState({Key? key}) {
     return Container(
+      key: key,
       padding: const EdgeInsets.symmetric(
         horizontal: 24,
         vertical: 36,
@@ -555,128 +655,288 @@ class _CalendarTabState extends State<CalendarTab> {
 
   Widget _buildTaskCard(Task task) {
     final color = _getDifficultyColor(task.difficulty);
+    final isUpdating = task.id != null && _updatingTaskIds.contains(task.id);
+    final deadlineText = _formatDeadlineTime(task.deadline);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A1C28),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: Colors.white.withOpacity(0.06),
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x22000000),
-            blurRadius: 18,
-            offset: Offset(0, 8),
+    return _TapScale(
+      onTap: isUpdating ? null : () => _toggleTask(task, !task.isCompleted),
+      borderRadius: BorderRadius.circular(22),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: task.isCompleted
+              ? const Color(0xFF171923)
+              : const Color(0xFF1A1C28),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: task.isCompleted
+                ? const Color(0xFF6C5CE7).withOpacity(0.18)
+                : Colors.white.withOpacity(0.06),
           ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 5,
-              height: 72,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(20),
-              ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x22000000),
+              blurRadius: 18,
+              offset: Offset(0, 8),
             ),
-            const SizedBox(width: 14),
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.14),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(
-                Icons.flag_rounded,
-                color: color,
-                size: 24,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+          ],
+        ),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 180),
+          opacity: task.isCompleted ? 0.84 : 1,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 5,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Icon(
+                    task.isCompleted
+                        ? Icons.check_circle_rounded
+                        : Icons.flag_rounded,
+                    color: color,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          task.title,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              task.title,
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                decoration: task.isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
+                                decorationColor: Colors.white54,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _getDifficultyLabel(task.difficulty),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: color,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withOpacity(0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          _getDifficultyLabel(task.difficulty),
+                      if (task.description != null &&
+                          task.description!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          task.description!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: color,
+                            fontSize: 14,
+                            height: 1.4,
+                            color: Colors.grey.shade400,
                           ),
                         ),
+                      ],
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (deadlineText.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.06),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'до $deadlineText',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: task.isCompleted
+                                  ? const Color(0xFF00C896).withOpacity(0.12)
+                                  : const Color(0xFF6C5CE7).withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              task.isCompleted ? 'Выполнено' : 'В процессе',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: task.isCompleted
+                                    ? const Color(0xFF00C896)
+                                    : const Color(0xFFE7E1FF),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  if (task.description != null &&
-                      task.description!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      task.description!,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.4,
-                        color: Colors.grey.shade400,
-                      ),
+                ),
+                const SizedBox(width: 10),
+                _TaskCompleteButton(
+                  isCompleted: task.isCompleted,
+                  isLoading: isUpdating,
+                  onTap: isUpdating
+                      ? null
+                      : () => _toggleTask(task, !task.isCompleted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskCompleteButton extends StatelessWidget {
+  final bool isCompleted;
+  final bool isLoading;
+  final VoidCallback? onTap;
+
+  const _TaskCompleteButton({
+    required this.isCompleted,
+    required this.isLoading,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: isCompleted
+              ? const Color(0xFF6C5CE7)
+              : Colors.white.withOpacity(0.05),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isCompleted
+                ? const Color(0xFF6C5CE7)
+                : Colors.white.withOpacity(0.08),
+          ),
+        ),
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: isLoading
+                ? const SizedBox(
+                    key: ValueKey('loading'),
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Colors.white,
                     ),
-                  ],
-                  const SizedBox(height: 14),
-                  Text(
-                    task.isCompleted ? 'Выполнено' : 'В процессе',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: task.isCompleted
-                          ? const Color(0xFF00C896)
-                          : Colors.white70,
-                    ),
+                  )
+                : Icon(
+                    isCompleted
+                        ? Icons.check_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    key: ValueKey(isCompleted),
+                    color: Colors.white,
+                    size: 22,
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Transform.scale(
-              scale: 1.05,
-              child: Checkbox(
-                value: task.isCompleted,
-                activeColor: const Color(0xFF6C5CE7),
-                onChanged: (value) {
-                  _toggleTask(task, value ?? false);
-                },
-              ),
-            ),
-          ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TapScale extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final BorderRadius borderRadius;
+
+  const _TapScale({
+    required this.child,
+    required this.onTap,
+    required this.borderRadius,
+  });
+
+  @override
+  State<_TapScale> createState() => _TapScaleState();
+}
+
+class _TapScaleState extends State<_TapScale> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedScale(
+      scale: _pressed ? 0.985 : 1,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: widget.borderRadius,
+          onTap: widget.onTap,
+          splashColor: Colors.white.withOpacity(0.03),
+          highlightColor: Colors.white.withOpacity(0.02),
+          onHighlightChanged: (value) {
+            if (!mounted) return;
+            setState(() {
+              _pressed = value;
+            });
+          },
+          child: widget.child,
         ),
       ),
     );

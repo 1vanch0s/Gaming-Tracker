@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'api_config.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -9,7 +10,7 @@ import '../auth/auth_storage.dart';
 import 'api_exceptions.dart';
 
 class ChallengesApi {
-  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
+  static String get baseUrl => ApiConfig.baseUrl;
 
   static Future<Map<String, String>> _authorizedHeaders() async {
     final token = await AuthStorage.getToken();
@@ -48,7 +49,7 @@ class ChallengesApi {
     try {
       final response = await http
           .get(
-            Uri.parse('$_baseUrl/challenges'),
+            Uri.parse('$baseUrl/challenges'),
             headers: await _authorizedHeaders(),
           )
           .timeout(const Duration(seconds: 15));

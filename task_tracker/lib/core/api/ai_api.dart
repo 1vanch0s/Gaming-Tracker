@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'api_config.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:task_tracker/core/api/api_exceptions.dart';
@@ -124,7 +125,9 @@ class AiTaskExpansion {
       return value
           .map((e) {
             if (e is Map<String, dynamic>) {
-              return (e['title'] ?? e['text'] ?? e['name'] ?? '').toString().trim();
+              return (e['title'] ?? e['text'] ?? e['name'] ?? '')
+                  .toString()
+                  .trim();
             }
             return e.toString().trim();
           })
@@ -254,7 +257,7 @@ class AiTaskExpansion {
 }
 
 class AiApi {
-  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
+  static String get baseUrl => ApiConfig.baseUrl;
 
   static Future<AiTaskExpansion> expandTask({
     required String text,
@@ -273,7 +276,7 @@ class AiApi {
     try {
       final response = await http
           .post(
-            Uri.parse('$_baseUrl/ai/expand-task'),
+            Uri.parse('$baseUrl/ai/expand-task'),
             headers: {
               HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
               HttpHeaders.acceptHeader: 'application/json',
@@ -332,8 +335,9 @@ class AiApi {
       return trimmed;
     }
 
-    final fencedMatch = RegExp(r'```json\s*([\s\S]*?)\s*```', caseSensitive: false)
-        .firstMatch(trimmed);
+    final fencedMatch =
+        RegExp(r'```json\s*([\s\S]*?)\s*```', caseSensitive: false)
+            .firstMatch(trimmed);
     if (fencedMatch != null) {
       return fencedMatch.group(1)!.trim();
     }

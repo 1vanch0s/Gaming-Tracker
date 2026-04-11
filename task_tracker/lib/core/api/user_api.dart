@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'api_config.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/auth/auth_storage.dart';
 
 class UserApi {
-  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
+  static String get baseUrl => ApiConfig.baseUrl;
   static const Duration _timeout = Duration(seconds: 10);
 
   static Future<Map<String, String>> _headers() async {
@@ -23,7 +24,7 @@ class UserApi {
     try {
       final response = await http
           .get(
-            Uri.parse('$_baseUrl/users/me'),
+            Uri.parse('$baseUrl/users/me'),
             headers: await _headers(),
           )
           .timeout(_timeout);

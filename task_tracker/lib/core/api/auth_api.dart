@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'api_config.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:task_tracker/core/auth/auth_storage.dart';
 
 class AuthApi {
-  static const String _baseUrl = 'http://192.168.1.212:8000/api/v1';
+  static String get baseUrl => ApiConfig.baseUrl;
   static const Duration _timeout = Duration(seconds: 10);
 
   static Future<void> register({
@@ -17,7 +18,7 @@ class AuthApi {
     try {
       final response = await http
           .post(
-            Uri.parse('$_baseUrl/users/register'),
+            Uri.parse('$baseUrl/users/register'),
             headers: {
               'Content-Type': 'application/json',
             },
@@ -50,7 +51,7 @@ class AuthApi {
     try {
       final response = await http
           .post(
-            Uri.parse('$_baseUrl/users/login'),
+            Uri.parse('$baseUrl/users/login'),
             headers: {
               'Content-Type': 'application/json',
             },

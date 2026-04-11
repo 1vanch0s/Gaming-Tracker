@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:task_tracker/core/api/api_exceptions.dart';
 import 'package:task_tracker/core/api/task_api.dart';
@@ -15,8 +17,8 @@ class TodayTab extends StatefulWidget {
 class _TodayTabState extends State<TodayTab> {
   late Future<List<Task>> _tasksFuture;
 
-  /// Чтобы в рамках одной сессии не показывать повторную награду
   final Set<String> _rewardedTaskIds = <String>{};
+  final Set<String> _updatingTaskIds = <String>{};
 
   @override
   void initState() {
@@ -52,17 +54,37 @@ class _TodayTabState extends State<TodayTab> {
     }
   }
 
-  Future<void> _refreshTasks() async {
-    final future = _loadTasks();
+  Future<void> _refreshTasks({bool silent = false}) async {
+    if (!silent) {
+      final future = _loadTasks();
 
-    if (mounted) {
-      setState(() {
-        _tasksFuture = future;
-      });
+      if (mounted) {
+        setState(() {
+          _tasksFuture = future;
+        });
+      }
+
+      try {
+        await future;
+      } on UnauthorizedException {
+        // редирект уже выполнен
+      } on ApiException catch (e) {
+        _showError(e.message);
+      } catch (_) {
+        _showError('Не удалось загрузить задачи');
+      }
+
+      return;
     }
 
     try {
-      await future;
+      final tasks = await _loadTasks();
+
+      if (mounted) {
+        setState(() {
+          _tasksFuture = Future.value(tasks);
+        });
+      }
     } on UnauthorizedException {
       // редирект уже выполнен
     } on ApiException catch (e) {
@@ -78,19 +100,28 @@ class _TodayTabState extends State<TodayTab> {
       return;
     }
 
+    if (_updatingTaskIds.contains(task.id)) return;
+
+    final taskId = task.id!;
     final wasCompleting = !task.isCompleted && value;
     final xp = TaskApi.xpByDifficulty(task.difficulty);
 
+    if (mounted) {
+      setState(() {
+        _updatingTaskIds.add(taskId);
+      });
+    }
+
     try {
       await TaskApi.updateTaskStatus(
-        taskId: task.id!,
+        taskId: taskId,
         isCompleted: value,
       );
 
-      await _refreshTasks();
+      await _refreshTasks(silent: true);
 
-      if (wasCompleting && !_rewardedTaskIds.contains(task.id)) {
-        _rewardedTaskIds.add(task.id!);
+      if (wasCompleting && !_rewardedTaskIds.contains(taskId)) {
+        _rewardedTaskIds.add(taskId);
 
         if (!mounted) return;
 
@@ -116,6 +147,12 @@ class _TodayTabState extends State<TodayTab> {
       _showError(e.message);
     } catch (_) {
       _showError('Не удалось обновить задачу');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _updatingTaskIds.remove(taskId);
+        });
+      }
     }
   }
 
@@ -125,12 +162,12 @@ class _TodayTabState extends State<TodayTab> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AddTaskScreen(
-        onTaskAdded: _refreshTasks,
+        onTaskAdded: () => _refreshTasks(silent: true),
       ),
     );
 
     if (result == true) {
-      await _refreshTasks();
+      await _refreshTasks(silent: true);
     }
   }
 
@@ -176,6 +213,33 @@ class _TodayTabState extends State<TodayTab> {
     }
   }
 
+  String _formatDeadlineTime(DateTime? deadline) {
+    if (deadline == null) return '';
+
+    final hour = deadline.hour.toString().padLeft(2, '0');
+    final minute = deadline.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
+  }
+
+  Widget _buildAnimatedBody({required Widget child, Key? key}) {
+    return TweenAnimationBuilder<double>(
+      key: key,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      tween: Tween<double>(begin: 0, end: 1),
+      builder: (context, value, widget) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 16 * (1 - value)),
+            child: widget,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -201,10 +265,22 @@ class _TodayTabState extends State<TodayTab> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _openAddTaskSheet,
-        backgroundColor: const Color(0xFF6C5CE7),
-        child: const Icon(Icons.add, color: Colors.white),
+      floatingActionButton: TweenAnimationBuilder<double>(
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutBack,
+        tween: Tween<double>(begin: 0, end: 1),
+        builder: (context, value, child) {
+          return Transform.translate(
+            offset: Offset(0, 28 * (1 - value)),
+            child: Opacity(
+              opacity: value,
+              child: child,
+            ),
+          );
+        },
+        child: _GlassAddTaskButton(
+          onTap: _openAddTaskSheet,
+        ),
       ),
       body: Container(
         decoration: const BoxDecoration(
@@ -222,8 +298,11 @@ class _TodayTabState extends State<TodayTab> {
           future: _tasksFuture,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
-                child: CircularProgressIndicator(),
+              return _buildAnimatedBody(
+                key: const ValueKey('loading'),
+                child: const Center(
+                  child: CircularProgressIndicator(),
+                ),
               );
             }
 
@@ -238,48 +317,51 @@ class _TodayTabState extends State<TodayTab> {
                   ? error.message
                   : _extractErrorMessage(error ?? 'Не удалось загрузить задачи');
 
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Container(
-                    width: double.infinity,
+              return _buildAnimatedBody(
+                key: const ValueKey('error'),
+                child: Center(
+                  child: Padding(
                     padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1A1C28),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.06),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A1C28),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.06),
+                        ),
                       ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.error_outline_rounded,
-                          size: 56,
-                          color: Colors.white70,
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          message,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            color: Colors.white,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 56,
+                            color: Colors.white70,
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: _refreshTasks,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF6C5CE7),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                          const SizedBox(height: 16),
+                          Text(
+                            message,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: Colors.white,
                             ),
                           ),
-                          child: const Text('Повторить'),
-                        ),
-                      ],
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: _refreshTasks,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF6C5CE7),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: const Text('Повторить'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -291,109 +373,115 @@ class _TodayTabState extends State<TodayTab> {
                 todayTasks.where((task) => task.isCompleted).length;
 
             if (todayTasks.isEmpty) {
-              return RefreshIndicator(
-                onRefresh: _refreshTasks,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  children: [
-                    _buildHeaderCard(
-                      totalTasks: 0,
-                      completedTasks: 0,
-                    ),
-                    const SizedBox(height: 24),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 36,
+              return _buildAnimatedBody(
+                key: const ValueKey('empty'),
+                child: RefreshIndicator(
+                  onRefresh: _refreshTasks,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+                    children: [
+                      _buildHeaderCard(
+                        totalTasks: 0,
+                        completedTasks: 0,
                       ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A1C28),
-                        borderRadius: BorderRadius.circular(28),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.06),
+                      const SizedBox(height: 24),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 36,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1C28),
+                          borderRadius: BorderRadius.circular(28),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.06),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 84,
+                              height: 84,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF6C5CE7)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(24),
+                              ),
+                              child: const Icon(
+                                Icons.today_outlined,
+                                size: 42,
+                                color: Color(0xFFB7AFFF),
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            const Text(
+                              'На сегодня задач пока нет',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Добавь первую задачу и начни день с понятного плана.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.4,
+                                color: Colors.grey.shade400,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            FilledButton.icon(
+                              onPressed: _openAddTaskSheet,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Добавить задачу'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF6C5CE7),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 84,
-                            height: 84,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF6C5CE7)
-                                  .withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(24),
-                            ),
-                            child: const Icon(
-                              Icons.today_outlined,
-                              size: 42,
-                              color: Color(0xFFB7AFFF),
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          const Text(
-                            'На сегодня задач пока нет',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Добавь первую задачу и начни день с понятного плана.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              height: 1.4,
-                              color: Colors.grey.shade400,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          FilledButton.icon(
-                            onPressed: _openAddTaskSheet,
-                            icon: const Icon(Icons.add),
-                            label: const Text('Добавить задачу'),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF6C5CE7),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 14,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               );
             }
 
-            return RefreshIndicator(
-              onRefresh: _refreshTasks,
-              child: ListView.builder(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                itemCount: todayTasks.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 20),
-                      child: _buildHeaderCard(
-                        totalTasks: todayTasks.length,
-                        completedTasks: completedCount,
-                      ),
-                    );
-                  }
+            return _buildAnimatedBody(
+              key: const ValueKey('content'),
+              child: RefreshIndicator(
+                onRefresh: _refreshTasks,
+                child: ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+                  itemCount: todayTasks.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: _buildHeaderCard(
+                          totalTasks: todayTasks.length,
+                          completedTasks: completedCount,
+                        ),
+                      );
+                    }
 
-                  final task = todayTasks[index - 1];
-                  return _buildTaskCard(task);
-                },
+                    final task = todayTasks[index - 1];
+                    return _buildTaskCard(task);
+                  },
+                ),
               ),
             );
           },
@@ -406,6 +494,9 @@ class _TodayTabState extends State<TodayTab> {
     required int totalTasks,
     required int completedTasks,
   }) {
+    final progress =
+        totalTasks == 0 ? 0.0 : (completedTasks / totalTasks).clamp(0.0, 1.0);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -475,6 +566,23 @@ class _TodayTabState extends State<TodayTab> {
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: progress),
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) {
+                return LinearProgressIndicator(
+                  value: value,
+                  minHeight: 8,
+                  backgroundColor: Colors.white.withValues(alpha: 0.16),
+                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -516,164 +624,359 @@ class _TodayTabState extends State<TodayTab> {
   Widget _buildTaskCard(Task task) {
     final color = _getDifficultyColor(task.difficulty);
     final xp = TaskApi.xpByDifficulty(task.difficulty);
+    final isUpdating = task.id != null && _updatingTaskIds.contains(task.id);
+    final deadlineText = _formatDeadlineTime(task.deadline);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A1C28),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.06),
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x22000000),
-            blurRadius: 18,
-            offset: Offset(0, 8),
+    return _TapScale(
+      onTap: isUpdating ? null : () => _toggleTask(task, !task.isCompleted),
+      borderRadius: BorderRadius.circular(22),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: task.isCompleted
+              ? const Color(0xFF171923)
+              : const Color(0xFF1A1C28),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: task.isCompleted
+                ? const Color(0xFF6C5CE7).withValues(alpha: 0.18)
+                : Colors.white.withValues(alpha: 0.06),
           ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 5,
-              height: 72,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(20),
-              ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x22000000),
+              blurRadius: 18,
+              offset: Offset(0, 8),
             ),
-            const SizedBox(width: 14),
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(
-                Icons.flag_rounded,
-                color: color,
-                size: 24,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    task.title,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
+          ],
+        ),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 180),
+          opacity: task.isCompleted ? 0.84 : 1,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 5,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                ),
+                const SizedBox(width: 14),
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Icon(
+                    task.isCompleted
+                        ? Icons.check_circle_rounded
+                        : Icons.flag_rounded,
+                    color: color,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          _getDifficultyLabel(task.difficulty),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: color,
-                          ),
+                      Text(
+                        task.title,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          decoration: task.isCompleted
+                              ? TextDecoration.lineThrough
+                              : TextDecoration.none,
+                          decorationColor: Colors.white54,
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF6C5CE7).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Text(
-                          'XP',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFB7AFFF),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _getDifficultyLabel(task.difficulty),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: color,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (deadlineText.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color:
+                                    Colors.white.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'до $deadlineText',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF6C5CE7)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '+$xp XP',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFE7E1FF),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFB7AFFF).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '+$xp',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFE7E1FF),
+                      if (task.description != null &&
+                          task.description!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          task.description!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 1.4,
+                            color: Colors.grey.shade400,
                           ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Text(
+                        task.isCompleted ? 'Выполнено' : 'Нажми на карточку или кнопку справа',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: task.isCompleted
+                              ? const Color(0xFF00C896)
+                              : Colors.white70,
                         ),
                       ),
                     ],
                   ),
-                  if (task.description != null &&
-                      task.description!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      task.description!,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.4,
-                        color: Colors.grey.shade400,
-                      ),
+                ),
+                const SizedBox(width: 10),
+                _TaskCompleteButton(
+                  isCompleted: task.isCompleted,
+                  isLoading: isUpdating,
+                  onTap: isUpdating
+                      ? null
+                      : () => _toggleTask(task, !task.isCompleted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskCompleteButton extends StatelessWidget {
+  final bool isCompleted;
+  final bool isLoading;
+  final VoidCallback? onTap;
+
+  const _TaskCompleteButton({
+    required this.isCompleted,
+    required this.isLoading,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: isCompleted
+              ? const Color(0xFF6C5CE7)
+              : Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isCompleted
+                ? const Color(0xFF6C5CE7)
+                : Colors.white.withValues(alpha: 0.08),
+          ),
+        ),
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: isLoading
+                ? const SizedBox(
+                    key: ValueKey('loading'),
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Colors.white,
                     ),
+                  )
+                : Icon(
+                    isCompleted
+                        ? Icons.check_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    key: ValueKey(isCompleted),
+                    color: Colors.white,
+                    size: 22,
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TapScale extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final BorderRadius borderRadius;
+
+  const _TapScale({
+    required this.child,
+    required this.onTap,
+    required this.borderRadius,
+  });
+
+  @override
+  State<_TapScale> createState() => _TapScaleState();
+}
+
+class _TapScaleState extends State<_TapScale> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedScale(
+      scale: _pressed ? 0.985 : 1,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: widget.borderRadius,
+          onTap: widget.onTap,
+          splashColor: Colors.white.withValues(alpha: 0.03),
+          highlightColor: Colors.white.withValues(alpha: 0.02),
+          onHighlightChanged: (value) {
+            if (!mounted) return;
+            setState(() {
+              _pressed = value;
+            });
+          },
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassAddTaskButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _GlassAddTaskButton({
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Ink(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  width: 1,
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.white.withValues(alpha: 0.16),
+                    Colors.white.withValues(alpha: 0.08),
+                    const Color(0xFF6C5CE7).withValues(alpha: 0.10),
                   ],
-                  const SizedBox(height: 14),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.16),
+                    blurRadius: 18,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.add_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  SizedBox(width: 8),
                   Text(
-                    task.isCompleted ? 'Выполнено' : 'В процессе',
+                    'Добавить',
                     style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: task.isCompleted
-                          ? const Color(0xFF00C896)
-                          : Colors.white70,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Transform.scale(
-              scale: 1.05,
-              child: Checkbox(
-                value: task.isCompleted,
-                activeColor: const Color(0xFF6C5CE7),
-                onChanged: (value) {
-                  _toggleTask(task, value ?? false);
-                },
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
